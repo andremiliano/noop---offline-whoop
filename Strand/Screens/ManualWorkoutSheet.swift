@@ -72,7 +72,7 @@ struct ManualWorkoutSheet: View {
         let e = editing
         // Seeds the LOCALE-STABLE editable form, not the localized display: the field's content is
         // persisted verbatim on save, and a translated word would split cross-source dedup per language.
-        _sport = State(initialValue: e.map { WorkoutSource.editableSport($0.sport) } ?? "")
+        _sport = State(initialValue: e.map { WorkoutSource.displaySport($0.sport) } ?? "")
         // A fresh add opens on a VALID 45 minute session ending now, keeping the long-standing 45 minute
         // default length. It used to start at `Date()` with a 45 minute duration, so the implied end was
         // always 45 minutes in the future and `buildManualRow` rejected it: the sheet opened with Save
@@ -212,10 +212,17 @@ struct ManualWorkoutSheet: View {
     /// name filter. Empty list ⇒ a free-typed sport with no match (keeps whatever was typed).
     private var sportSuggestions: [WorkoutCatalog.Sport] { WorkoutCatalog.matching(sport) }
 
+    /// What the field's text is saved as. The field shows the reader's language; an edit that leaves the
+    /// sport alone keeps the row's own name exactly.
+    private var storedSport: String {
+        if let editing, sport == WorkoutSource.displaySport(editing.sport) { return WorkoutSource.editableSport(editing.sport) }
+        return WorkoutSource.storedSport(sport)
+    }
+
     /// Show the list only while the field is focused, there are matches, and the text isn't already an
     /// exact catalogue name (a settled choice collapses it).
     private var showSportSuggestions: Bool {
-        sportFocused && !sportSuggestions.isEmpty && WorkoutCatalog.sport(named: sport) == nil
+        sportFocused && !sportSuggestions.isEmpty && WorkoutCatalog.sport(named: storedSport) == nil
     }
 
     /// #297: the user's last selections, one tap away above the full catalogue. Raw stored names —
@@ -295,11 +302,11 @@ struct ManualWorkoutSheet: View {
     /// One tappable suggestion row — shared by the #297 Recent block and the full catalogue list.
     private func suggestionRow(_ name: String, isDistance: Bool) -> some View {
         Button {
-            sport = name
+            sport = WorkoutSource.displaySport(name)
             sportFocused = false
         } label: {
             HStack(spacing: 6) {
-                Text(name)
+                Text(WorkoutSource.displaySport(name))
                     .font(StrandFont.body)
                     .foregroundStyle(StrandPalette.textPrimary)
                 if isDistance {
@@ -446,7 +453,7 @@ struct ManualWorkoutSheet: View {
         if !kcalText.trimmingCharacters(in: .whitespaces).isEmpty && kcal == nil { return nil }
         if !distanceText.trimmingCharacters(in: .whitespaces).isEmpty && distanceMeters == nil { return nil }
         guard let base = WorkoutSource.buildManualRowFromSpan(start: start, end: end,
-                                                              sport: sport, avgHr: avgHr, energyKcal: kcal,
+                                                              sport: storedSport, avgHr: avgHr, energyKcal: kcal,
                                                               distanceM: distanceMeters)
         else { return nil }
         // Carry over captured-but-unexposed fields when editing an existing strap session.

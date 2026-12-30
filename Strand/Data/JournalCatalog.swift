@@ -26,8 +26,8 @@ enum JournalCatalogBackupKeys {
 final class JournalCatalogStore: ObservableObject {
 
     /// Mirrors Android STARTER_JOURNAL_QUESTIONS value-for-value (JournalLog.kt). These are DATA,
-    /// not UI literals, stored verbatim in the journal table and rendered verbatim, so they must
-    /// never be localised (a translated key would start a new, disconnected behaviour).
+    /// not UI literals, stored verbatim in the journal table and never localised there (a translated key
+    /// would start a new, disconnected behaviour). `shown` translates them for display.
     nonisolated static let starterQuestions: [String] = [
         "Did you drink any alcohol?",
         "Did you have caffeine late in the day?",
@@ -40,6 +40,11 @@ final class JournalCatalogStore: ObservableObject {
         "Did you take magnesium?",
         "Did you read before bed?",
     ]
+
+    /// A starter question in the reader's language; any other text unchanged. For the screen only.
+    nonisolated static func shown(_ canonical: String) -> String {
+        Bundle.main.localizedString(forKey: canonical, value: canonical, table: "Journal")
+    }
 
     /// The default group for each starter question (canonical → group). Mirrors Android
     /// STARTER_JOURNAL_GROUPS value-for-value. Anything not listed falls to `.other`.
@@ -343,7 +348,7 @@ struct JournalCatalogItem: Equatable, Codable, Identifiable {
 
     /// What the UI renders: the rename if present, else the verbatim canonical.
     var display: String {
-        displayName ?? canonical
+        displayName ?? JournalCatalogStore.shown(canonical)
     }
 
     init(canonical: String, displayName: String?, kind: JournalKind, group: JournalGroup,

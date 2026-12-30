@@ -69,6 +69,40 @@ struct WorkoutDetailView: View {
     /// import). nil = not an on-foot sport, or no step source had data for the window.
     private struct StepReadout { let count: Int; let fromStrap: Bool }
     @State private var steps: StepReadout?
+    /// A distance for a session that recorded none itself (a strap-only run): the overlapping Apple Watch
+    /// workout's, else the phone pedometer's estimate. Its caption names which.
+    private struct BorrowedDistance { let meters: Double; let fromWatch: Bool }
+    @State private var borrowedDistance: BorrowedDistance?
+
+    /// The row's own distance, else the borrowed one. Pace and speed read this, so they agree with the tile.
+    private var distanceM: Double? { row.distanceM ?? borrowedDistance?.meters }
+
+    /// What kind of training this was, which decides what the page leads with.
+    private var family: WorkoutFamily { .of(row.sport) }
+
+    /// A ride reads as speed; everything else with a distance as a pace.
+    private var showsSpeed: Bool { family == .ride }
+
+    /// The other parts of a session recorded with the live workout's Add, this one included, in order.
+    @State private var sessionParts: [WorkoutRow] = []
+
+    /// Per-km (or per-mile) moving-time splits from the recorded route's timed points. Empty without them.
+    @State private var splits: [RouteSplits.Split] = []
+    /// Each split's heart rate and cadence, beside `splits`.
+    @State private var splitDetail: [RouteSplits.Detail] = []
+    /// The workout cut into its training-clock sections, else estimated from cadence (`WorkoutSections`).
+    @State private var sections: [WorkoutSections.Section] = []
+    /// Names typed into the training clock during this workout, and the tags the wearer chose.
+    @State private var timerNames: [String] = []
+    @State private var tagEntry = WorkoutTagEntry(startTs: 0)
+    /// The section (or the sections sharing a name) whose tag is being picked.
+    @State private var pickingSections: SectionPick?
+    @State private var showEverySection = false
+    /// bpm the heart rate fell in each timed rest, in order.
+    @State private var restDrops: [Int] = []
+    /// Efforts read from the heart rate, for a strength or interval session run without the clock.
+    @State private var efforts: WorkoutSections.Efforts?
+    private var splitUnitMeters: Double { distanceUnitSystem == .imperial ? 1_609.344 : 1_000 }
 
     var body: some View {
         ScreenScaffold(title: "\(WorkoutSource.displaySport(row.sport))",
@@ -85,7 +119,12 @@ struct WorkoutDetailView: View {
                        topBackground: liquidScaffoldSky()) {
             headerCard
             statStrip
+            sessionPartsCard
             routeCard
+            splitsCard
+            trainedCard
+            sectionsCard
+            effortsCard
             hrCurveCard
             zonesCard
             heartRateRecoveryCard
@@ -105,6 +144,23 @@ struct WorkoutDetailView: View {
     // MARK: - Load
 
     private func load() async {
+        // A workout from Apple Health: read its route, heart rate and steps from Health now. The import
+        // read the route once, at the first sync, before the watch had always written it, so recent runs
+        // came in with no map; this fills it in (with altitude) and keeps it.
+        var health: HealthWorkoutDetail?
+        if WorkoutSource.classify(row.source) == .apple, let fetch = HealthWorkoutDetailSource.fetch {
+            health = await fetch(row.startTs, row.endTs)
+            let key = RouteStore.key(startTs: row.startTs, sport: row.sport)
+            let have = RoutePointStore.load(for: key)
+            if let r = health?.route, r.count >= 2,
+               have == nil || (have!.allSatisfy { $0.altM == nil } && r.contains { $0.altM != nil }) {
+                let ll = r.map { RouteMath.LatLng($0.lat, $0.lon) }
+                RouteStore.store(WorkoutRoute(polyline: RouteMath.encode(ll), distanceM: RouteMath.totalMeters(ll),
+                                              points: r),
+                                 startTs: row.startTs, sport: row.sport)
+            }
+        }
+
         // #524: the GPS route, if this session recorded one on-device. A cheap UserDefaults read keyed
         // by the row's natural key (startTs + sport); decoded to points only when ≥2 were captured so the
         // map only ever draws a real route.
@@ -157,7 +213,88 @@ struct WorkoutDetailView: View {
             }
         }
 
+        // A strap-recorded session has no distance of its own. Borrow the overlapping Apple Watch workout's
+        // (most of the window shared), else the phone's own estimate for an on-foot sport.
+        var borrowed: BorrowedDistance? = nil
+        let days = Int(Date().timeIntervalSince1970 - Double(row.startTs)) / 86_400 + 2
+        let nearby = await repo.workoutRows(days: days)
+            .filter { abs($0.startTs - row.startTs) < 6 * 3600 }
+        let parts = WorkoutFamily.sessionParts(around: row, in: nearby)
+        if (row.distanceM ?? 0) <= 0 {
+            let window = Double(max(1, row.endTs - row.startTs))
+            let watch = nearby
+                .filter { WorkoutSource.classify($0.source) == .apple && $0.source != row.source
+                          && ($0.distanceM ?? 0) > 0 }
+                .map { w -> (WorkoutRow, Double) in
+                    (w, Double(max(0, min(w.endTs, row.endTs) - max(w.startTs, row.startTs))) / window)
+                }
+                .filter { $0.1 >= 0.5 }
+                .max { $0.1 < $1.1 }
+            if let (w, _) = watch, let m = w.distanceM {
+                borrowed = BorrowedDistance(meters: m, fromWatch: true)
+            } else if WorkoutCatalog.isOnFoot(row.sport),
+                      let m = await WorkoutPedometer.distanceM(fromSec: row.startTs, toSec: row.endTs), m >= 100 {
+                borrowed = BorrowedDistance(meters: m, fromWatch: false)
+            }
+        }
+
+        // Splits from the route's own timed points, for the sports read by pace or speed over ground.
+        var computedSplits: [RouteSplits.Split] = []
+        if [.run, .walk, .ride].contains(family),
+           let pts = RoutePointStore.load(for: RouteStore.key(startTs: row.startTs, sport: row.sport)) {
+            computedSplits = RouteSplits.compute(pts, unitMeters: splitUnitMeters)
+        }
+
+        let loadedSections = await WorkoutSectionsLoader.load(row: row, repo: repo,
+                                                              stepsFromStrap: stepReadout?.fromStrap == true,
+                                                              ticksPerStep: profile.stepTicksPerStep,
+                                                              healthSteps: health?.steps ?? [])
+
+        // Each split's heart rate and cadence: the watch's own readings for a Health workout, else the
+        // strap's samples and the step bins the sections were cut from.
+        var splitDetail: [RouteSplits.Detail] = []
+        if !computedSplits.isEmpty {
+            var hr = (health?.heartRate ?? []).map { (ts: $0.ts, bpm: Double($0.bpm)) }
+            if hr.isEmpty {
+                hr = await repo.workoutHrSamples(from: row.startTs, to: row.endTs, source: row.source)
+                    .map { (ts: $0.ts, bpm: Double($0.bpm)) }
+            }
+            let steps = (health?.steps).flatMap { $0.isEmpty ? nil : $0 }
+                ?? loadedSections.bins.compactMap { b in
+                    b.steps.map { (start: b.start, end: b.start + WorkoutSections.binSec, count: $0) }
+                }
+            splitDetail = RouteSplits.details(computedSplits, hr: hr, steps: steps)
+        }
+
+        // How far the heart rate fell in each timed rest, from the raw samples (the chart's buckets are
+        // too coarse for a 20 s rest).
+        var drops: [Int] = []
+        var efforts: WorkoutSections.Efforts?
+        let timed = loadedSections.sections.contains(where: { $0.label == .rest })
+        let effortSport = [.strength, .intervals, .multisport].contains(family)
+            || row.sport.caseInsensitiveCompare("Hyrox") == .orderedSame
+        if timed || effortSport {
+            var raw = (health?.heartRate ?? []).map { (ts: $0.ts, bpm: Double($0.bpm)) }
+            if raw.isEmpty {
+                raw = await repo.workoutHrSamples(from: row.startTs, to: row.endTs, source: row.source)
+                    .map { (ts: $0.ts, bpm: Double($0.bpm)) }
+            }
+            if timed { drops = WorkoutSections.restDrops(loadedSections.sections, hr: raw) }
+            // Without a clock, the heart rate's own rises and falls are the efforts.
+            else { efforts = WorkoutSections.efforts(raw) }
+        }
+
         await MainActor.run {
+            self.restDrops = drops
+            self.efforts = efforts
+            self.sections = loadedSections.sections
+            self.timerNames = loadedSections.timerNames
+            self.tagEntry = WorkoutTagStore.autofill(WorkoutTagStore.load(startTs: row.startTs, sport: row.sport),
+                                                     sections: loadedSections.sections, sport: row.sport)
+            self.splits = computedSplits
+            self.splitDetail = splitDetail
+            self.borrowedDistance = borrowed
+            self.sessionParts = parts
             self.route = routePoints
             self.hrPoints = points
             self.zoneMinutes = minutes
@@ -239,7 +376,7 @@ struct WorkoutDetailView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                sourceBadge(row.source)
+                sourceBadge(row.source, automatic: row.source == "manual" && AutoWorkoutLog.marks().contains(row.startTs))
             }
         }
     }
@@ -253,28 +390,39 @@ struct WorkoutDetailView: View {
                      value: durationLabel(row.durationS),
                      caption: String(localized: "active"),
                      accent: StrandPalette.effortColor)
-            StatTile(label: "Avg HR",
-                     value: row.avgHr.map { "\($0)" } ?? "–",
-                     caption: row.avgHr != nil ? "bpm" : nil,
-                     accent: row.avgHr != nil ? StrandPalette.metricRose : StrandPalette.textTertiary)
-            StatTile(label: "Max HR",
-                     value: row.maxHr.map { "\($0)" } ?? "–",
-                     caption: row.maxHr != nil ? "bpm" : nil,
-                     accent: row.maxHr != nil ? StrandPalette.metricRose : StrandPalette.textTertiary)
-            StatTile(label: "Calories",
-                     value: row.energyKcal.map { grouped($0) } ?? "–",
-                     caption: row.energyKcal != nil ? "kcal" : nil,
-                     accent: row.energyKcal != nil ? StrandPalette.metricAmber : StrandPalette.textTertiary)
-            if row.distanceM != nil {
+            // What the sport is read by leads, after the time: hard minutes for strength, intervals and ball
+            // sports; calm minutes and the lowest heart rate for yoga-type sessions. Distance-led sports lead
+            // with their distance and pace below.
+            switch family {
+            case .strength, .intervals, .sport, .multisport:
+                StatTile(label: "Hard minutes",
+                         value: hardMinutes.map { "\(Int($0.rounded()))" } ?? "–",
+                         caption: share(hardMinutes) ?? String(localized: "zones 4–5"),
+                         accent: hardMinutes != nil ? StrandPalette.hrZoneColor(5) : StrandPalette.textTertiary)
+            case .mindBody:
+                StatTile(label: "Calm minutes",
+                         value: calmMinutes.map { "\(Int($0.rounded()))" } ?? "–",
+                         caption: share(calmMinutes) ?? String(localized: "zone 1"),
+                         accent: calmMinutes != nil ? StrandPalette.restColor : StrandPalette.textTertiary)
+                StatTile(label: "Lowest HR",
+                         value: lowestHr.map { "\($0)" } ?? "–",
+                         caption: lowestHr != nil ? "bpm" : nil,
+                         accent: lowestHr != nil ? StrandPalette.restColor : StrandPalette.textTertiary)
+            default:
+                EmptyView()
+            }
+            if distanceM != nil {
                 StatTile(label: "Distance",
-                         value: distanceLabel(row.distanceM),
-                         caption: String(localized: "covered"),
+                         value: distanceLabel(distanceM),
+                         caption: borrowedDistance.map { $0.fromWatch ? String(localized: "from Apple Watch")
+                                                                       : String(localized: "phone estimate") }
+                             ?? String(localized: "covered"),
                          accent: StrandPalette.metricCyan)
             }
-            // Pace from the row's distance and duration. The route card shows the same figure when a GPS
-            // route exists, so the tile appears only without one — one fact, one place on screen.
-            if (row.distanceM ?? 0) > 0, route.isEmpty, paceLabel != "–" {
-                StatTile(label: "Avg pace",
+            // Pace (or speed, for cycling) from the distance and duration. The route card shows the same
+            // figure when a GPS route exists, so the tile appears only without one — one fact, one place.
+            if (distanceM ?? 0) > 0, route.isEmpty, paceLabel != "–" {
+                StatTile(label: paceTitleKey,
                          value: paceLabel,
                          caption: nil,
                          accent: StrandPalette.effortBright)
@@ -294,7 +442,423 @@ struct WorkoutDetailView: View {
                                                           : String(localized: "phone") },
                          accent: steps != nil ? StrandPalette.metricCyan : StrandPalette.textTertiary)
             }
+            StatTile(label: "Avg HR",
+                     value: row.avgHr.map { "\($0)" } ?? "–",
+                     caption: row.avgHr != nil ? "bpm" : nil,
+                     accent: row.avgHr != nil ? StrandPalette.metricRose : StrandPalette.textTertiary)
+            StatTile(label: "Max HR",
+                     value: row.maxHr.map { "\($0)" } ?? "–",
+                     caption: row.maxHr != nil ? "bpm" : nil,
+                     accent: row.maxHr != nil ? StrandPalette.metricRose : StrandPalette.textTertiary)
+            StatTile(label: "Calories",
+                     value: row.energyKcal.map { grouped($0) } ?? "–",
+                     caption: row.energyKcal != nil ? "kcal" : nil,
+                     accent: row.energyKcal != nil ? StrandPalette.metricAmber : StrandPalette.textTertiary)
         }
+    }
+
+    // MARK: - Splits
+
+    /// One row per km (or mile): its pace (speed for a ride), a bar where longer is faster, the fastest
+    /// split marked. Moving time, so a stop at a crossing does not slow the split it fell in.
+    @ViewBuilder private var splitsCard: some View {
+        if splits.count >= 2 {
+            let perKm = splits.map { $0.seconds / ($0.meters / 1000) }
+            let fastest = perKm.min() ?? 1, slowest = perKm.max() ?? 1
+            let detail = splitDetail.count == splits.count ? splitDetail : []
+            let showHr = detail.contains { $0.avgHr != nil }
+            let showCad = family != .ride && detail.contains { $0.cadence != nil }
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("Splits", overline: "Moving time",
+                              trailing: distanceUnitSystem == .imperial ? String(localized: "per mile")
+                                                                        : String(localized: "per km"))
+                NoopCard(tint: StrandPalette.effortColor) {
+                    VStack(spacing: NoopMetrics.space2) {
+                        if showHr || showCad {
+                            splitHeader(showHr: showHr, showCad: showCad)
+                        }
+                        ForEach(Array(splits.enumerated()), id: \.offset) { i, s in
+                            splitRow(s, secPerKm: perKm[i], fastest: fastest, slowest: slowest,
+                                     best: perKm[i] == fastest, detail: detail.isEmpty ? nil : detail[i],
+                                     showHr: showHr, showCad: showCad)
+                        }
+                        splitSummary(perKm: perKm, detail: detail)
+                    }
+                }
+            }
+        }
+    }
+
+    private func splitHeader(showHr: Bool, showCad: Bool) -> some View {
+        HStack(spacing: NoopMetrics.space3) {
+            Spacer()
+            Text(family == .ride ? "Speed" : "Pace").frame(minWidth: 70, alignment: .trailing)
+            if showHr { Text("HR").frame(width: 40, alignment: .trailing) }
+            if showCad { Text("Cadence").lineLimit(1).minimumScaleFactor(0.7).frame(width: 52, alignment: .trailing) }
+        }
+        .font(StrandFont.overline)
+        .foregroundStyle(StrandPalette.textTertiary)
+    }
+
+    private func splitRow(_ s: RouteSplits.Split, secPerKm: Double, fastest: Double, slowest: Double,
+                          best: Bool, detail: RouteSplits.Detail?, showHr: Bool, showCad: Bool) -> some View {
+        let full = abs(s.meters - splitUnitMeters) < 1
+        let value = family == .ride
+            ? (UnitFormatter.speedFromKilometersPerHour((s.meters / 1000) / (s.seconds / 3600),
+                                                       system: distanceUnitSystem) ?? "–")
+            : UnitFormatter.paceFromSecPerKm(secPerKm, system: distanceUnitSystem)
+        // Longer is faster: the slowest split still gets a visible stub.
+        let share = slowest > fastest ? 0.35 + 0.65 * (slowest - secPerKm) / (slowest - fastest) : 1
+        return HStack(spacing: NoopMetrics.space3) {
+            Text(verbatim: full ? "\(s.index)" : distanceLabel(s.meters))
+                .font(StrandFont.captionNumber)
+                .foregroundStyle(StrandPalette.textSecondary)
+                .frame(width: 52, alignment: .leading)
+            GeometryReader { g in
+                Capsule()
+                    .fill(best ? StrandPalette.effortColor : StrandPalette.textTertiary.opacity(0.45))
+                    .frame(width: max(6, g.size.width * share))
+                    .frame(maxHeight: .infinity, alignment: .center)
+            }
+            .frame(height: 10)
+            Text(verbatim: value)
+                .font(StrandFont.captionNumber.weight(best ? .bold : .regular))
+                .foregroundStyle(best ? StrandPalette.effortColor : StrandPalette.textPrimary)
+                .frame(minWidth: 70, alignment: .trailing)
+            if showHr {
+                Text(verbatim: detail?.avgHr.map { "\($0)" } ?? "–")
+                    .font(StrandFont.captionNumber)
+                    .foregroundStyle(detail?.avgHr.map { StrandPalette.hrZoneColor(HRZone.zone(bpm: $0, hrMax: profile.hrMax) ?? 1) }
+                                     ?? StrandPalette.textTertiary)
+                    .frame(width: 40, alignment: .trailing)
+            }
+            if showCad {
+                Text(verbatim: detail?.cadence.map { "\($0)" } ?? "–")
+                    .font(StrandFont.captionNumber)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .frame(width: 52, alignment: .trailing)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Under the splits: how the run was paced (second half against the first), the heart rate against the
+    /// pace (decoupling), average cadence and the climbing. Each line only when its data is there.
+    @ViewBuilder private func splitSummary(perKm: [Double], detail: [RouteSplits.Detail]) -> some View {
+        let lines = splitSummaryLines(perKm: perKm, detail: detail)
+        if !lines.isEmpty {
+            Divider().overlay(StrandPalette.hairline)
+            VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+                ForEach(lines, id: \.self) { line in
+                    Text(verbatim: line)
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func splitSummaryLines(perKm: [Double], detail: [RouteSplits.Detail]) -> [String] {
+        var out: [String] = []
+        let full = splits.filter { abs($0.meters - splitUnitMeters) < 1 }
+        if family != .ride, full.count >= 2 {
+            let half = full.count / 2
+            let a = full.prefix(half).reduce(0) { $0 + $1.seconds } / Double(half)
+            let b = full.suffix(half).reduce(0) { $0 + $1.seconds } / Double(half)
+            let diff = Int((b - a).rounded())
+            let pace = UnitFormatter.paceFromSecPerKm(abs(Double(diff)) * 1000 / splitUnitMeters, system: distanceUnitSystem)
+            if abs(diff) < 3 { out.append(String(localized: "Even pacing: both halves within a few seconds.")) }
+            else if diff < 0 { out.append(String(localized: "Negative split: second half faster by \(pace).")) }
+            else { out.append(String(localized: "Second half slower by \(pace).")) }
+        }
+        if let d = RouteSplits.decouplingPct(detail) {
+            let pct = Int(d.rounded())
+            out.append(pct <= 5
+                ? String(localized: "Heart rate held with the pace (\(pct)% drift).")
+                : String(localized: "Heart rate drifted \(pct)% against the pace: the effort rose more than the pace showed."))
+        }
+        let cad = detail.compactMap { d in d.cadence.map { (Double($0), d.split.seconds) } }
+        if family != .ride, !cad.isEmpty {
+            let t = cad.reduce(0) { $0 + $1.1 }
+            let avg = Int((cad.reduce(0) { $0 + $1.0 * $1.1 } / t).rounded())
+            out.append(String(localized: "Average cadence \(avg) steps a minute."))
+        }
+        let climb = splits.compactMap(\.climbM).reduce(0, +), descent = splits.compactMap(\.descentM).reduce(0, +)
+        if splits.contains(where: { $0.climbM != nil }), climb >= 1 || descent >= 1 {
+            out.append(String(localized: "Climbed \(Int(climb.rounded())) m, descended \(Int(descent.rounded())) m."))
+        }
+        return out
+    }
+
+    // MARK: - Efforts (heart rate, no clock)
+
+    @ViewBuilder private var effortsCard: some View {
+        if let e = efforts {
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("Efforts", overline: "Read from your heart rate",
+                              trailing: String(localized: "\(e.count) efforts"))
+                NoopCard(tint: StrandPalette.effortColor) {
+                    VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                        ForEach(effortLines(e), id: \.self) { line in
+                            Text(verbatim: line)
+                                .font(StrandFont.subhead)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Text("Each rise and fall of your heart rate counts as one effort: a set, an interval or a station. A rest your heart rate did not drop in is not counted.")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func effortLines(_ e: WorkoutSections.Efforts) -> [String] {
+        var out: [String] = []
+        if let gap = e.medianSpacing {
+            out.append(String(localized: "About \(e.count) efforts, one every \(durationLabel(Double(gap))) or so."))
+        }
+        let peak = Int((e.peaks.reduce(0) { $0 + $1.bpm } / Double(e.count)).rounded())
+        out.append(String(localized: "Heart rate peaked at \(peak) bpm on average."))
+        if e.drops.count >= 4 {
+            let avg = Int((Double(e.drops.reduce(0, +)) / Double(e.drops.count)).rounded())
+            let half = e.drops.count / 2
+            let first = Int((Double(e.drops.prefix(half).reduce(0, +)) / Double(half)).rounded())
+            let second = Int((Double(e.drops.suffix(half).reduce(0, +)) / Double(half)).rounded())
+            out.append(String(localized: "Heart rate fell \(avg) bpm a rest on average: \(first) early on, \(second) late."))
+        }
+        return out
+    }
+
+    // MARK: - Sections (training clock, else movement)
+
+    /// Sections that share a name (an EMOM's alternating exercises) read as one row each with how many
+    /// times, the time in total and the heart rate across them, once there are more than a handful.
+    private var sectionGroups: [[WorkoutSections.Section]] {
+        var order: [String] = []
+        var byName: [String: [WorkoutSections.Section]] = [:]
+        for s in sections {
+            let k = sectionDisplayName(s)
+            if byName[k] == nil { order.append(k) }
+            byName[k, default: []].append(s)
+        }
+        return order.compactMap { byName[$0] }
+    }
+
+    /// "Heart rate fell 24 bpm a rest on average, 29 in the first half and 19 in the second": recovery that
+    /// shrinks through a session is fatigue showing. Needs three rests with readings.
+    private var restRecoveryLine: String? {
+        guard restDrops.count >= 3 else { return nil }
+        let avg = Int((Double(restDrops.reduce(0, +)) / Double(restDrops.count)).rounded())
+        let half = restDrops.count / 2
+        let first = Int((Double(restDrops.prefix(half).reduce(0, +)) / Double(half)).rounded())
+        let second = Int((Double(restDrops.suffix(half).reduce(0, +)) / Double(half)).rounded())
+        return String(localized: "Heart rate fell \(avg) bpm a rest on average: \(first) early on, \(second) late.")
+    }
+
+    private func sectionDisplayName(_ s: WorkoutSections.Section) -> String {
+        tagEntry.sections.first { $0.start == s.start }?.tag.title ?? Self.sectionName(s.label)
+    }
+
+    @ViewBuilder private var sectionsCard: some View {
+        if sections.count >= 2 {
+            let estimated = sections.contains(where: \.estimated)
+            let grouped = sections.count > 8 && !showEverySection
+            let rows: [[WorkoutSections.Section]] = grouped ? sectionGroups : sections.map { [$0] }
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("Sections",
+                              overline: estimated ? LocalizedStringKey("Estimated from your steps")
+                                                  : LocalizedStringKey("From your timer"),
+                              trailing: String(localized: "\(sections.count) sections"))
+                NoopCard(tint: StrandPalette.effortColor) {
+                    VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { i, group in
+                            Button { pickingSections = SectionPick(sections: group) } label: { sectionRow(group) }
+                                .buttonStyle(.plain)
+                            if i < rows.count - 1 { Divider().overlay(StrandPalette.hairline) }
+                        }
+                        if sections.count > 8 {
+                            Button {
+                                withAnimation(StrandMotion.interactive) { showEverySection.toggle() }
+                            } label: {
+                                Text(showEverySection ? String(localized: "Group by exercise")
+                                                      : String(localized: "Show every section"))
+                                    .font(StrandFont.subhead)
+                                    .foregroundStyle(StrandPalette.effortColor)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if let line = restRecoveryLine {
+                            Label { Text(verbatim: line) } icon: { Image(systemName: "arrow.down.heart") }
+                                .font(StrandFont.subhead)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                        }
+                        Text("Tap a section to say what it was.")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                        if estimated {
+                            Text("Read from step cadence: running, walking or on the spot.")
+                                .font(StrandFont.footnote)
+                                .foregroundStyle(StrandPalette.textTertiary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Average heart rate across these sections, from the session curve.
+    private func sectionAvgHr(_ group: [WorkoutSections.Section]) -> Double? {
+        let window = hrPoints.filter { p in
+            let t = Int(p.date.timeIntervalSince1970)
+            return group.contains { t >= $0.start && t < $0.end }
+        }.map(\.value)
+        return window.isEmpty ? nil : window.reduce(0, +) / Double(window.count)
+    }
+
+    private func sectionRow(_ group: [WorkoutSections.Section]) -> some View {
+        let s = group[0]
+        let tag = tagEntry.sections.first { $0.start == s.start }?.tag
+        let avg = sectionAvgHr(group)
+        let total = group.reduce(0) { $0 + $1.seconds }
+        return HStack(spacing: NoopMetrics.space3) {
+            Image(systemName: tag?.symbol ?? Self.sectionSymbol(s))
+                .font(StrandFont.caption)
+                .foregroundStyle(s.label == .rest ? StrandPalette.textTertiary : StrandPalette.effortColor)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: sectionDisplayName(s))
+                    .font(StrandFont.subhead)
+                    .foregroundStyle(StrandPalette.textPrimary)
+                    .lineLimit(1)
+                Text(verbatim: group.count > 1 ? String(localized: "\(group.count) times") : GlanceFormat.time(s.start))
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+            }
+            Spacer()
+            if let avg {
+                Text("\(Int(avg.rounded())) bpm")
+                    .font(StrandFont.captionNumber)
+                    .foregroundStyle(StrandPalette.textSecondary)
+            }
+            Text(verbatim: durationLabel(Double(total)))
+                .font(StrandFont.captionNumber)
+                .foregroundStyle(StrandPalette.textPrimary)
+                .frame(minWidth: 56, alignment: .trailing)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    static func sectionName(_ label: WorkoutSections.Label) -> String {
+        switch label {
+        case .named(let n): return n
+        case .interval(let n): return String(localized: "Interval \(n)")
+        case .rest: return String(localized: "Rest")
+        case .move(.run): return String(localized: "Running")
+        case .move(.walk): return String(localized: "Walking")
+        case .move(.still): return String(localized: "On the spot")
+        }
+    }
+
+    private static func sectionSymbol(_ s: WorkoutSections.Section) -> String {
+        if s.label == .rest { return "pause.circle" }
+        switch s.move {
+        case .run: return "figure.run"
+        case .walk: return "figure.walk"
+        case .still: return "figure.strengthtraining.functional"
+        case nil: return "timer"
+        }
+    }
+
+    // MARK: - What you trained
+
+    @ViewBuilder private var trainedCard: some View {
+        if loaded {
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("What you trained", overline: "Tap to tag")
+                NoopCard(tint: StrandPalette.effortColor) {
+                    WorkoutTagEditor(row: row, entry: $tagEntry, sections: sections, timerNames: timerNames)
+                }
+            }
+            .sheet(item: $pickingSections) { pick in
+                SectionTagPicker(sections: pick.sections, row: row, entry: $tagEntry,
+                                 intensity: sectionAvgHr(pick.sections).map { $0 / Double(max(profile.hrMax, 1)) })
+            }
+        }
+    }
+
+    // MARK: - Session parts (Add)
+
+    /// The parts of a session recorded with the live workout's Add (a Hyrox, a brick, a run then lifting):
+    /// each part with its sport, time and heart rate, the combined time and calories, and a way into each.
+    @ViewBuilder private var sessionPartsCard: some View {
+        if sessionParts.count >= 2 {
+            let total = sessionParts.reduce(0) { $0 + ($1.durationS ?? Double($1.endTs - $1.startTs)) }
+            let kcal = sessionParts.compactMap(\.energyKcal).reduce(0, +)
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("Part of a session",
+                              overline: "\(sessionParts.count) parts",
+                              trailing: durationLabel(total))
+                NoopCard(tint: StrandPalette.effortColor) {
+                    VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                        ForEach(Array(sessionParts.enumerated()), id: \.offset) { i, part in
+                            if part.startTs == row.startTs && part.sport == row.sport {
+                                partRow(i + 1, part, current: true)
+                            } else {
+                                NavigationLink { WorkoutDetailView(row: part) } label: {
+                                    partRow(i + 1, part, current: false)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if i < sessionParts.count - 1 { Divider().overlay(StrandPalette.hairline) }
+                        }
+                        if kcal > 0 {
+                            Text("\(grouped(kcal)) kcal across the session")
+                                .font(StrandFont.footnote)
+                                .foregroundStyle(StrandPalette.textTertiary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func partRow(_ n: Int, _ part: WorkoutRow, current: Bool) -> some View {
+        HStack(spacing: NoopMetrics.space3) {
+            Text(verbatim: "\(n)")
+                .font(StrandFont.captionNumber)
+                .foregroundStyle(StrandPalette.textTertiary)
+                .frame(width: 16)
+            Image(systemName: WorkoutTypeIconography.systemSymbolName(for: part.sport))
+                .foregroundStyle(current ? StrandPalette.effortColor : StrandPalette.textSecondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: WorkoutSource.displaySport(part.sport))
+                    .font(StrandFont.body.weight(current ? .semibold : .regular))
+                    .foregroundStyle(StrandPalette.textPrimary)
+                Text(verbatim: timeRangeLabel(part.startTs, part.endTs))
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(verbatim: durationLabel(part.durationS ?? Double(part.endTs - part.startTs)))
+                    .font(StrandFont.captionNumber)
+                    .foregroundStyle(StrandPalette.textPrimary)
+                if let hr = part.avgHr {
+                    Text(verbatim: "\(hr) bpm").font(StrandFont.caption).foregroundStyle(StrandPalette.metricRose)
+                }
+            }
+            if !current {
+                Image(systemName: "chevron.right").font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - GPS route (#524)
@@ -317,7 +881,7 @@ struct WorkoutDetailView: View {
                         HStack(spacing: 0) {
                             routeStat(String(localized: "Distance"), distanceLabel(row.distanceM),
                                       tint: StrandPalette.metricCyan)
-                            routeStat(String(localized: "Avg pace"), paceLabel, tint: StrandPalette.effortBright)
+                            routeStat(paceTitle, paceLabel, tint: StrandPalette.effortBright)
                             routeStat(String(localized: "Points"), "\(route.count)", tint: StrandPalette.textSecondary)
                         }
                         .padding(NoopMetrics.cardPadding)
@@ -405,12 +969,54 @@ struct WorkoutDetailView: View {
                                                      : String(localized: "steps from your phone"))
     }
 
+    /// The pace measure the sport is read by: speed for a ride, per 100 for a swim, the 500 m split for a
+    /// row, per km / mile for everything on foot.
+    private var paceTitle: String {
+        switch family {
+        case .ride: return String(localized: "Avg speed")
+        case .swim: return String(localized: "Swim pace")
+        case .row: return String(localized: "Split")
+        default: return String(localized: "Avg pace")
+        }
+    }
+    private var paceTitleKey: LocalizedStringKey {
+        switch family {
+        case .ride: return "Avg speed"
+        case .swim: return "Swim pace"
+        case .row: return "Split"
+        default: return "Avg pace"
+        }
+    }
+
     private var paceLabel: String {
-        guard let m = row.distanceM, m > 0 else { return "–" }
+        guard let m = distanceM, m > 0 else { return "–" }
         let secs = row.durationS ?? Double(row.endTs - row.startTs)
         guard secs > 0 else { return "–" }
         let km = m / 1000.0
-        return UnitFormatter.paceFromSecPerKm(secs / km, system: distanceUnitSystem)
+        switch family {
+        case .ride:
+            return UnitFormatter.speedFromKilometersPerHour(km / (secs / 3600), system: distanceUnitSystem) ?? "–"
+        case .swim:
+            return WorkoutFamily.swimPace(seconds: secs, meters: m, imperial: distanceUnitSystem == .imperial) ?? "–"
+        case .row:
+            return WorkoutFamily.rowSplit(seconds: secs, meters: m) ?? "–"
+        default:
+            return UnitFormatter.paceFromSecPerKm(secs / km, system: distanceUnitSystem)
+        }
+    }
+
+    /// Minutes in zones 4–5, the hard work in a strength, interval or ball-sport session.
+    private var hardMinutes: Double? { zoneMinutes.map { $0[3] + $0[4] } }
+    /// Minutes in zone 1, how much of a yoga-type session stayed calm.
+    private var calmMinutes: Double? { zoneMinutes.map { $0[0] } }
+    /// The lowest heart rate across the session's curve.
+    private var lowestHr: Int? { hrPoints.map(\.value).min().map { Int($0.rounded()) } }
+
+    private func share(_ minutes: Double?) -> String? {
+        guard let minutes, let z = zoneMinutes else { return nil }
+        let total = z.reduce(0, +)
+        guard total > 0 else { return nil }
+        return String(localized: "\(Int((minutes / total * 100).rounded()))% of the session")
     }
 
     private var routeAccessibilityLabel: String {
@@ -624,8 +1230,10 @@ struct WorkoutDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func sourceBadge(_ source: String) -> some View {
+    /// `automatic`: a row NOOP added by itself (stored as manual), badged as in the Workouts list.
+    private func sourceBadge(_ source: String, automatic: Bool) -> some View {
         let (label, tint): (String, Color) = {
+            if automatic { return (String(localized: "Auto"), StrandPalette.metricPurple) }
             switch WorkoutSource.classify(source) {
             case .whoop:    return (String(localized: "Whoop"), StrandPalette.accent)
             case .apple:    return (String(localized: "Apple"), StrandPalette.metricCyan)
@@ -642,7 +1250,7 @@ struct WorkoutDetailView: View {
 
     private static let dateFmt: DateFormatter = {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
+        f.locale = .autoupdatingCurrent
         f.dateFormat = "EEEE d MMM yyyy"
         return f
     }()

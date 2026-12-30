@@ -520,9 +520,9 @@ struct InsightsView: View {
         let tzOffset = TimeZone.current.secondsFromGMT()
         var activityDaysBySport: [String: Set<String>] = [:]
         for w in workouts {
-            // displaySport collapses the detector's "detected" token into one "Activity" bucket and
-            // de-camelCases WHOOP sport names; manual/imported labels pass through unchanged.
-            let sport = WorkoutSource.displaySport(w.sport)
+            // editableSport collapses the detector's "detected" token into one "Activity" bucket and
+            // de-camelCases WHOOP sport names, untranslated: the icon and the post-log note match on it.
+            let sport = WorkoutSource.editableSport(w.sport)
             guard !sport.isEmpty else { continue }
             let day = AnalyticsEngine.dayString(w.startTs, offsetSec: tzOffset)
             activityDaysBySport[sport, default: []].insert(day)
@@ -641,7 +641,7 @@ struct InsightsView: View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: snapshot.behavior)
+                    Text(verbatim: JournalCatalogStore.shown(snapshot.behavior))
                         .font(StrandFont.headline)
                         .foregroundStyle(StrandPalette.textPrimary)
                         .lineLimit(2)
@@ -1096,7 +1096,7 @@ struct InsightsView: View {
                         LiquidVessel(value: min(1, abs(e.cohensD) / 0.8), tint: tintColor, animated: false)
                             .frame(width: 26, height: 26)
                             .accessibilityHidden(true)
-                        Text(e.behavior)
+                        Text(JournalCatalogStore.shown(e.behavior))
                             .font(StrandFont.headline)
                             .foregroundStyle(StrandPalette.textPrimary)
                     }
@@ -1200,14 +1200,14 @@ struct InsightsView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(accent)
                         .frame(width: 20)
-                    Text(cost.sport)
+                    Text(WorkoutSource.displaySport(cost.sport))
                         .font(StrandFont.headline)
                         .foregroundStyle(StrandPalette.textPrimary)
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     ScoreStatePill(scoreState)
                 }
-                Text(cost.sentence())
+                Text(cost.localizedSentence)
                     .font(StrandFont.subhead)
                     .foregroundStyle(StrandPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -104,7 +104,9 @@ enum LiquidRender {
     /// draws its track and progress with, so an overlay can sit exactly on the ring.
     static func ringGeometry(_ size: CGSize) -> (center: CGPoint, radius: CGFloat, lineWidth: CGFloat) {
         let diameter = max(2, min(size.width, size.height) - 3)
-        return (CGPoint(x: size.width / 2, y: size.height / 2), diameter * 0.39, max(5, diameter * 0.105))
+        // The WHOOP style's flat ring is thinner; everything drawn on the ring (target zone, ticks) follows it.
+        let width = StrandPalette.isWhoop ? max(3, diameter * 0.065) : max(5, diameter * 0.105)
+        return (CGPoint(x: size.width / 2, y: size.height / 2), diameter * 0.39, width)
     }
 
     private static func fullArc(center: CGPoint, radius: CGFloat) -> Path {
@@ -327,6 +329,9 @@ struct LiquidVessel: View {
     /// instead, so both happen: the liquid still splashes and the link still pushes. Default false
     /// keeps every standalone vessel byte-identical (#1995).
     var tapPassesThrough: Bool = false
+    /// Passed to the WHOOP-style ring (`ScoreRevealMemory`); the liquid fill ignores them.
+    var revealKey: String? = nil
+    var revealDelay: Double = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var motion = NoopMotionState.shared
@@ -337,16 +342,23 @@ struct LiquidVessel: View {
 
     // The custom init exists to seed `_sim` from `value`, which also means the memberwise init is NOT
     // synthesised: any new stored property has to be threaded through here or callers cannot pass it.
-    init(value: Double?, tint: Color, animated: Bool = true, tapPassesThrough: Bool = false) {
+    init(value: Double?, tint: Color, animated: Bool = true, tapPassesThrough: Bool = false,
+         revealKey: String? = nil, revealDelay: Double = 0) {
         self.value = value
         self.tint = tint
         self.animated = animated
         self.tapPassesThrough = tapPassesThrough
+        self.revealKey = revealKey
+        self.revealDelay = revealDelay
         _sim = State(initialValue: LiquidSim(target: value ?? 0))
     }
 
     var body: some View {
-        if animated && !motion.poseStill(reduceMotion) { gauge } else { staticGauge }
+        if StrandPalette.isWhoop {
+            // The WHOOP style: a flat ring that sweeps round from the top, in place of the liquid fill.
+            WhoopStyleRing(value: value, tint: tint, animated: animated && !motion.poseStill(reduceMotion),
+                           revealKey: revealKey, revealDelay: revealDelay)
+        } else if animated && !motion.poseStill(reduceMotion) { gauge } else { staticGauge }
     }
 
     /// The live gauge: the fill eases in from empty and to each new value, then the ring holds still.
@@ -535,7 +547,8 @@ struct LiquidPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.975 : 1)
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
+            // Press lands faster than release: the finger leads, the release settles.
+            .animation(.easeOut(duration: configuration.isPressed ? 0.1 : 0.16), value: configuration.isPressed)
     }
 }
 
@@ -552,13 +565,86 @@ struct CountUpNumber: View, Animatable {
     /// measured: Fitness Age arrives clamped, so a reading at the edge of the scale shows "≤20" while
     /// the count-up still runs (#2173). Empty by default, which leaves every existing caller identical.
     var prefix: String = ""
+    /// Rendered after the number in `suffixFont` (smaller), never animated: the "%" of a percentage
+    /// score in the WHOOP-like look. Empty by default.
+    var suffix: String = ""
+    var suffixFont: Font? = nil
     var animatableData: Double {
         get { value }
         set { value = newValue }
     }
     var body: some View {
-        Text(prefix + (decimals > 0 ? String(format: "%.\(decimals)f", value) : "\(Int(value.rounded()))"))
-            .font(font).monospacedDigit()
+        let number = Text(prefix + (decimals > 0 ? String(format: "%.\(decimals)f", value) : "\(Int(value.rounded()))"))
+            .font(font)
+        (suffix.isEmpty ? number : number + Text(verbatim: suffix).font(suffixFont ?? font))
+            .monospacedDigit()
+    }
+}
+
+// MARK: - ScoreRevealMemory
+
+/// Which score each named ring last revealed, for the life of the process. A ring sweeps in when its score first
+/// shows or actually changes, and is drawn at once when the same score is shown again (Today rebuilt, a tab
+/// returned to): replaying the same sweep tens of times a day stops meaning anything.
+@MainActor
+enum ScoreRevealMemory {
+    private static var revealed: [String: Double] = [:]
+
+    /// Whether `value` under `key` is new and should animate; records it either way. A nil key always animates.
+    static func isNew(_ value: Double, key: String?) -> Bool {
+        guard let key else { return true }
+        defer { revealed[key] = value }
+        return revealed[key] != value
+    }
+}
+
+// MARK: - WhoopStyleRing — the WHOOP-style score ring
+
+/// A flat score ring as the WHOOP app draws its Sleep, Recovery and Strain rings: a dim full-circle track and
+/// a solid arc from twelve o'clock with square ends, no glow, no liquid. Same geometry box as `LiquidVessel`,
+/// thinner stroke. The arc sweeps round from empty on appear and to each new value (strong ease-out, under a
+/// second); without motion it is drawn at its value at once.
+struct WhoopStyleRing: View {
+    let value: Double?
+    let tint: Color
+    var animated: Bool = true
+    /// Names the ring for `ScoreRevealMemory`; nil sweeps on every appear.
+    var revealKey: String? = nil
+    var revealDelay: Double = 0
+
+    @State private var shown: Double = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let g = LiquidRender.ringGeometry(geo.size)
+            let width = g.lineWidth
+            let side = g.radius * 2
+            ZStack {
+                Circle().stroke(StrandPalette.surfaceInset, lineWidth: width)
+                // `trim` animates natively, so the sweep is interpolated frame by frame.
+                Circle()
+                    .trim(from: 0, to: max(0, min(1, shown)))
+                    .stroke(tint, style: StrokeStyle(lineWidth: width, lineCap: .butt))
+                    .rotationEffect(.degrees(-90))
+                    // A band change (yellow to green after a sync) fades across instead of jumping.
+                    .animation(animated ? .easeOut(duration: 0.25) : nil, value: tint)
+            }
+            .frame(width: side, height: side)
+            .position(g.center)
+        }
+        .onAppear { move(to: value) }
+        .onChangeCompat(of: value) { move(to: $0) }
+        .accessibilityHidden(true)
+    }
+
+    private func move(to v: Double?) {
+        let target = max(0, min(1, v ?? 0))
+        let isNew = ScoreRevealMemory.isNew(target, key: revealKey.map { "ring." + $0 })
+        if animated && isNew && target != shown {
+            withAnimation(StrandMotion.scoreReveal.delay(revealDelay)) { shown = target }
+        } else {
+            shown = target
+        }
     }
 }
 
@@ -583,7 +669,15 @@ struct LiquidScoreGauge: View {
     var captionColor: Color = StrandPalette.textTertiary
     /// Forwarded to `LiquidVessel` so a gauge inside a link still splashes AND still navigates (#1995).
     var tapPassesThrough: Bool = false
+    /// Names this gauge for `ScoreRevealMemory`, so returning to an unchanged score shows it at once; and the
+    /// delay that staggers a row of gauges revealed together. nil keeps the old sweep-on-every-appear.
+    var revealKey: String? = nil
+    var revealDelay: Double = 0
+    /// Shown after the number, smaller ("%" on a percentage score in the WHOOP-like look).
+    var suffix: String = ""
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var motion = NoopMotionState.shared
     @State private var shown: Double = 0
 
     private var frac: Double? { score.map { max(0, min(1, $0 / maxValue)) } }
@@ -593,12 +687,13 @@ struct LiquidScoreGauge: View {
     var body: some View {
         ZStack {
             LiquidVessel(value: frac, tint: tint, animated: animated,
-                         tapPassesThrough: tapPassesThrough)
+                         tapPassesThrough: tapPassesThrough, revealKey: revealKey, revealDelay: revealDelay)
                 .frame(width: diameter, height: diameter)
             VStack(spacing: captionText == nil ? 0 : 1) {
                 Group {
                     if score != nil {
-                        CountUpNumber(value: shown, font: centerFont, decimals: decimals)
+                        CountUpNumber(value: shown, font: centerFont, decimals: decimals, suffix: suffix,
+                                      suffixFont: StrandFont.rounded(diameter * 14 / Self.homeHeroDiameter))
                     } else {
                         Text("–").font(centerFont)
                     }
@@ -622,7 +717,14 @@ struct LiquidScoreGauge: View {
 
     private func rollTo(_ v: Double?) {
         guard let v else { shown = 0; return }
-        withAnimation(.easeOut(duration: 0.9)) { shown = v }
+        // Same curve and timing as the ring, so the number lands with the arc; drawn at once with Reduce
+        // Motion (or Quiet motion), and when this same score was already revealed.
+        let isNew = ScoreRevealMemory.isNew(v, key: revealKey.map { "number." + $0 })
+        if animated && isNew && !motion.poseStill(reduceMotion) && v != shown {
+            withAnimation(StrandMotion.scoreReveal.delay(revealDelay)) { shown = v }
+        } else {
+            shown = v
+        }
     }
 }
 

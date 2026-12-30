@@ -493,10 +493,18 @@ public enum DaytimeStress {
             let hrMeans = referenceAggs.compactMap { $0.meanHR }
             let rmssdVals = referenceAggs.compactMap { $0.rmssd }
             refHR = calmReference(hrMeans, calmIsLow: true)         // calm HR is LOW
-            refRMSSD = calmReference(rmssdVals, calmIsLow: false)   // calm HRV is HIGH
             sdHR = std(hrMeans, mean: mean(hrMeans))
-            sdRMSSD = std(rmssdVals, mean: mean(rmssdVals))
-            hrOnlyFallback = false
+            // The same gate `.baselineRelative` obeys: daytime wrist RMSSD is artifact-dominated (see
+            // `daytimeRMSSDScoringEnabled`), and summed equal-weight with HR it pushed ordinary hours into HIGH.
+            if Self.daytimeRMSSDScoringEnabled {
+                refRMSSD = calmReference(rmssdVals, calmIsLow: false)   // calm HRV is HIGH
+                sdRMSSD = std(rmssdVals, mean: mean(rmssdVals))
+                hrOnlyFallback = false
+            } else {
+                refRMSSD = nil
+                sdRMSSD = 0
+                hrOnlyFallback = false   // documented as always false in this mode
+            }
 
         case .baselineRelative(let hrBaseline, let rmssdBaseline):
             // The PERSONAL cross-day baseline, folded by the caller from past daytime

@@ -188,6 +188,22 @@ final class Repository: ObservableObject {
     /// tier), so none of them can fold a different history than the score was computed against. nil until
     /// the first refresh.
     @Published private(set) var chargeBaselines: ChargeBaselines.Resolved?
+    private var chargeInputs: (imported: [DailyMetric], own: [DailyMetric]) = ([], []) {
+        didSet { chargeBaselinesByDay = [:] }
+    }
+    private var chargeBaselinesByDay: [String: ChargeBaselines.Resolved] = [:]
+
+    /// The baselines a given night's Charge was scored against: the nights up to that one, as the engine does.
+    func chargeBaselines(forDay day: String) -> ChargeBaselines.Resolved? {
+        guard day < Self.localDayKey(Date()) else { return chargeBaselines }
+        if let known = chargeBaselinesByDay[day] { return known }
+        let resolved = ChargeBaselines.resolve(imported: chargeInputs.imported, own: chargeInputs.own, anchorDay: day,
+                                               hrvEpoch: Baselines.hrvBaselineEpoch(),
+                                               recoveryEpoch: Baselines.recoveryBaselineEpoch())
+        let used = resolved.hrv.usable ? resolved : chargeBaselines
+        chargeBaselinesByDay[day] = used
+        return used
+    }
     /// Cached sleep sessions over the recent window, oldest→newest.
     @Published var sleeps: [CachedSleepSession] = []
     /// Imported (export-verbatim) sleep figures by day. Empty until a WHOOP import lands.
@@ -222,15 +238,21 @@ final class Repository: ObservableObject {
     /// bool read), so the read facades pay nothing when the mode is off. Diagnostic only - it never changes
     /// the workout list the query returns.
     var workoutsLog: ((String) -> Void)?
-    /// Always-on line sink for the workout suggestion's rare events (a notification posted, what the card found).
+    /// Always-on line sink for automatic workouts' rare events (one added, changed, removed or announced).
     /// Wired to the strap log by `AppModel`; nil in tests.
     var autoDetectLog: ((String) -> Void)?
-    /// Pulls Apple Health into the store now (iPhone only, set by the app scene; nil on the Mac). The workout
-    /// suggestion uses it to find a workout the Apple Watch recorded for the same stretch.
-    var appleHealthSyncNow: (() async -> Bool)?
-    /// Bumped whenever a workout suggestion is answered, so the Today row that offers it reloads and goes away.
+    /// Bumped whenever an automatic workout is added, changed or removed, so its banner and badge follow.
     @Published private(set) var suggestionRevision = 0
-    func noteSuggestionAnswered() { suggestionRevision += 1 }
+    func noteAutoWorkoutsChanged() { suggestionRevision += 1 }
+    /// The automatic workout waiting for a look, ready before its banner is drawn: a view with nothing to show
+    /// yet never starts a load of its own.
+    @Published private(set) var waitingAutoWorkout: AutoWorkoutEntry?
+    /// The one removed last, whole, so Undo brings back its heart rate and Effort too.
+    var removedAutoWorkoutRow: WorkoutRow?
+    func loadWaitingAutoWorkout() async {
+        let next = PuffinExperiment.autoDetectWorkoutsEnabled ? await pendingAutoWorkout() : nil
+        if next != waitingAutoWorkout { waitingAutoWorkout = next }
+    }
 
     /// The user's HRmax + sex, injected once by AppModel so the read path can BACKFILL a strap-native
     /// workout's Effort (strain) on display when its stored value is nil (#961). Default nil (inert): tests
@@ -241,8 +263,15 @@ final class Repository: ObservableObject {
     /// instant the strap trace covers the window, recomputed from the SAME samples the graph/zones use, so
     /// per-workout Effort can never read blank while the day total counted it. Honest: only filled when the
     /// window is genuinely dense (the same minSamples gate the HR reconcile uses); never fabricated.
-    struct StrainProfile: Sendable { let hrMax: Double; let sex: String }
+    struct StrainProfile: Sendable { let hrMax: Double; let sex: String; var restingHR: Double? = nil }
     var strainProfile: StrainProfile?
+    /// `strainProfile` with the wearer's latest measured resting heart rate, which the day's Effort is scored
+    /// against. Without it a workout was scored as if resting at 60.
+    var workoutStrainProfile: StrainProfile? {
+        var p = strainProfile
+        p?.restingHR = days.last { $0.restingHr != nil }?.restingHr.map(Double.init)
+        return p
+    }
 
     /// Emit one Workouts & GPS test-mode line iff the mode is on and a sink is wired. The cheap
     /// `TestCentre.active(.workouts)` gate is checked BEFORE `build()` runs, so the string is never
@@ -284,7 +313,7 @@ final class Repository: ObservableObject {
     /// the final fallback. Archived devices intentionally remain: archive means "stop connecting, keep
     /// data", and historical timelines must not orphan their retained samples. The active id remains first
     /// even for a non-WHOOP provider, preserving the pre-multi-strap cross-provider path.
-    private func rawPhysiologyReadIds(store: WhoopStore) -> [String] {
+    func rawPhysiologyReadIds(store: WhoopStore) -> [String] {
         let paired = (try? DeviceRegistryStore(dbQueue: store.registryWriter).all()) ?? []
         let registeredWhoops = paired.filter {
             $0.brand.caseInsensitiveCompare("WHOOP") == .orderedSame
@@ -952,6 +981,7 @@ final class Repository: ObservableObject {
 
     func refresh(days nDays: Int = 4000) async {
         guard let store = await ensureStore() else { return }
+        await loadWaitingAutoWorkout()
         refreshGen &+= 1
         let myGen = refreshGen
         let now = Date()
@@ -1037,6 +1067,7 @@ final class Repository: ObservableObject {
         self.importedSleep = merged.importedSleep
         self.days = merged.days
         self.chargeBaselines = merged.chargeBaselines
+        self.chargeInputs = (imported, computed)
         self.sleeps = merged.sleeps
         self.vitalRows = merged.vitalRows
         self.freshness = merged.freshness
@@ -1241,6 +1272,36 @@ final class Repository: ObservableObject {
             parts.append("\(id):\(fp.count):\(fp.maxTs)")
         }
         return parts.joined(separator: "|")
+    }
+
+    /// The minute starts in `[from, to]` that hold a heart-rate reading, for wear time. A strap streams heart
+    /// rate only on the wrist, so a minute with a reading is a minute worn; a mean under 30 bpm is a junk
+    /// minute (start-up or off-wrist noise), not a heartbeat.
+    func wornMinuteStarts(from: Int, to: Int) async -> Set<Int> {
+        Set(await hrBuckets(from: from, to: to, bucketSeconds: 60).filter { $0.bpm >= 30 }.map(\.ts))
+    }
+
+    /// The newest stored heart-rate reading in `[from, to]` across the read union, or nil when none: how
+    /// fresh the saved data is, not the live link. An index-only read.
+    func newestHrTs(from: Int, to: Int) async -> Int? {
+        guard let store = await ensureStore() else { return nil }
+        var newest = 0
+        for id in rawPhysiologyReadIds(store: store) {
+            let fp = (try? await store.hrFingerprint(deviceId: id, from: from, to: to)) ?? (count: 0, maxTs: 0)
+            newest = max(newest, fp.maxTs)
+        }
+        return newest > 0 ? newest : nil
+    }
+
+    /// Strap step-counter samples in `[from, to]` from the FIRST id that has any (the active strap first),
+    /// never merged across ids, the same pick as `strapStepTicks`. Empty for a strap that banks no counter.
+    func strapStepSamples(from: Int, to: Int) async -> [StepSample] {
+        guard let store = await ensureStore() else { return [] }
+        for id in importedReadIds {
+            let samples = (try? await store.stepSamples(deviceId: id, from: from, to: to, limit: 200_000)) ?? []
+            if !samples.isEmpty { return samples }
+        }
+        return []
     }
 
     func hrSamples(from: Int, to: Int, limit: Int = 8000) async -> [HRSample] {
@@ -2572,7 +2633,7 @@ final class Repository: ObservableObject {
         case "spo2":             return d.spo2Pct
         case "skin_temp":        return d.skinTempDevC
         case "sleep_total_min", "asleep_min": return d.totalSleepMin
-        case "sleep_efficiency": return d.efficiency
+        case "sleep_efficiency": return d.efficiencyPct
         case "sleep_deep_min", "deep_min": return d.deepMin
         case "sleep_rem_min", "rem_min":   return d.remMin
         case "sleep_light_min", "core_min": return d.lightMin
@@ -2869,7 +2930,7 @@ final class Repository: ObservableObject {
         // (strap deviceId, COALESCEd PPG fallback). Keyed by row index so reassembly stays in original order.
         // #961: capture the injected profile ONCE (a Sendable scalar pair) so each child task can compute a
         // backfill strain off the main actor. nil ⇒ no fill, and the strain slot always comes back nil.
-        let strainProfile = self.strainProfile
+        let strainProfile = self.workoutStrainProfile
         var reduced: [Int: (avg: Int, peak: Int, strain: Double?)] = [:]
         for chunkStart in stride(from: 0, to: eligibleIndices.count, by: readChunk) {
             let chunk = eligibleIndices[chunkStart..<min(chunkStart + readChunk, eligibleIndices.count)]
@@ -2914,6 +2975,7 @@ final class Repository: ObservableObject {
                                                                       from: startTs, to: endTs,
                                                                       limit: 8000)) ?? []
                             strain = StrainScorer.strain(samples, maxHR: p.hrMax,
+                                                restingHR: p.restingHR ?? StrainScorer.defaultRestingHR,
                                                 method: PuffinExperiment.effortMethod, sex: p.sex)
                         } else {
                             strain = nil
@@ -2996,6 +3058,8 @@ final class Repository: ObservableObject {
     ///    history is never touched.
     func saveManualWorkout(_ row: WorkoutRow, replacing old: WorkoutRow? = nil) async {
         guard let store = await ensureStore() else { return }
+        // An automatic workout stays automatic when its time is edited.
+        if let old { AutoWorkoutLog.moveMark(from: old.startTs, to: row.startTs) }
         if let old, WorkoutSource.classify(old.source) == .detected {
             // Write the replacement first. If that insert fails, the grandfathered source row and its
             // visibility remain untouched; a failed explicit edit must not turn into data loss.
@@ -3089,6 +3153,7 @@ final class Repository: ObservableObject {
             _ = try? await store.deleteWorkouts(deviceId: id, sport: row.sport,
                                                 from: row.startTs, to: row.startTs)
         }
+        await loadWaitingAutoWorkout()
     }
 
     /// #64: merge two-or-more overlapping / adjacent MANUAL or DETECTED sessions into ONE manual session
@@ -3105,6 +3170,7 @@ final class Repository: ObservableObject {
     /// The caller runs `analyzeRecent` (rescores the merged row's strain from the strap HR, the #598
     /// pattern) + reloads afterwards.
     func mergeWorkouts(_ rows: [WorkoutRow], into merged: WorkoutRow) async {
+        for r in rows where r.source == "manual" { noteAutoWorkoutEdited(start: r.startTs, sport: r.sport) }
         guard rows.count >= 2 else { return }
         // Pick the richest route to carry onto the merged key BEFORE deleting the originals (the DB write
         // below doesn't drop routes, so we read + move them explicitly). Keep the longest polyline.
@@ -3161,99 +3227,52 @@ final class Repository: ObservableObject {
         }
     }
 
-    // MARK: - Auto-detect workouts , the opt-in "Looks like a workout?" Today prompt
+    // MARK: - Auto-detect workouts , the opt-in automatic workouts
     //
-    // This is the only path that can create a NEW visible automatically suggested workout, and it still
-    // saves nothing until the user taps Save. The analytics detector remains internal for daily scoring
-    // and overlap enrichment; it no longer persists generic `sport="detected"` rows. Both historical
-    // dismissal stores are honored during the transition so retiring that writer cannot resurrect a bout.
+    // The read side: which recent stretches look like workouts. `Repository+AutoWorkout` saves them. The
+    // analytics detector remains internal for daily scoring and overlap enrichment; it no longer persists
+    // generic `sport="detected"` rows. Both historical dismissal stores are still honored, so a stretch the
+    // wearer said no to before workouts were added automatically stays gone.
 
     /// Dismissed AUTO-DETECT spans ("startSec:endSec"). The key remains distinct for backup compatibility;
     /// candidate selection also honors the legacy `dismissedDetected` intervals during the transition.
     private static let autoDetectDismissedKey = "workouts.autoDetectDismissed"
-    private var autoDetectDismissedSpans: [String] {
-        get { UserDefaults.standard.stringArray(forKey: Self.autoDetectDismissedKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: Self.autoDetectDismissedKey) }
-    }
 
-    /// Token for one auto-detect span (matches the detector's integer seconds).
-    nonisolated private static func autoDetectToken(_ w: DetectedWorkout) -> String {
-        "\(w.startSec):\(w.endSec)"
-    }
-
-    /// Select the newest published suggestion after applying BOTH durable dismissal contracts. The
-    /// suggestion detector historically used exact span tokens; engine-created rows used half-open overlap
-    /// tombstones because a re-score could shift the inferred boundary by a few seconds. Preserve both
-    /// semantics so neither kind of prior dismissal can reappear during the unification.
-    nonisolated static func selectAutoDetectCandidate(
+    /// The candidates no durable dismissal covers, oldest first. Both dismissal stores match by half-open
+    /// overlap: a new resting heart rate or a revised cut moves the inferred edges, and a stretch the wearer
+    /// said no to must not come back because its start shifted.
+    nonisolated static func undismissedCandidates(
         _ candidates: [DetectedWorkout],
         autoDismissedTokens: [String],
         detectedDismissedTokens: [String]
-    ) -> DetectedWorkout? {
-        let exact = Set(autoDismissedTokens)
-        let legacy = WorkoutSource.parseDismissedSpans(detectedDismissedTokens)
+    ) -> [DetectedWorkout] {
+        let dismissed = WorkoutSource.parseDismissedSpans(autoDismissedTokens + detectedDismissedTokens)
         return candidates
-            .filter { candidate in
-                !exact.contains(autoDetectToken(candidate))
-                    && !legacy.contains { span in
-                        candidate.startSec < span.end && span.start < candidate.endSec
-                    }
-            }
-            .max(by: { $0.startSec < $1.startSec })
+            .filter { c in !dismissed.contains { c.startSec < $0.end && $0.start < c.endSec } }
+            .sorted { $0.startSec < $1.startSec }
     }
 
-    /// Hard cap on the dismissed-span list , a backstop so the UserDefaults array can't grow without
-    /// bound even in pathological use. 200 most-recent (by span END) is far more than detection's ~2-day
-    /// window can ever re-surface; the age prune below normally keeps it much shorter. Mirrors Android.
-    private static let autoDetectDismissedMax = 200
-    /// Spans whose END is older than this many seconds can never be re-suggested (detection only scans
-    /// the last ~2 days), so we drop them. 30 days, matching the Android twin byte-for-byte.
-    private static let autoDetectDismissedMaxAgeSec = 30 * 86_400
-
-    /// Parse the END time (seconds) out of a "startSec:endSec" token; nil if malformed.
-    private func autoDetectTokenEnd(_ token: String) -> Int? {
-        guard let colon = token.lastIndex(of: ":") else { return nil }
-        return Int(token[token.index(after: colon)...])
-    }
-
-    /// Prune the dismissed-span list: drop spans whose END is older than ~30 days (they can never be
-    /// re-suggested anyway), then hard-cap to the `autoDetectDismissedMax` most-recent (by END) as a
-    /// backstop. Malformed tokens are kept (treated as newest) so we never silently lose data on a
-    /// parse miss. Byte-mirrored in the Android `AutoWorkoutPrefs.prune`.
-    private func prunedAutoDetectSpans(_ spans: [String], now: Int) -> [String] {
-        let cutoff = now - Self.autoDetectDismissedMaxAgeSec
-        // Drop anything that aged out; an unparseable token survives the age filter.
-        let fresh = spans.filter { token in
-            guard let end = autoDetectTokenEnd(token) else { return true }
-            return end >= cutoff
-        }
-        guard fresh.count > Self.autoDetectDismissedMax else { return fresh }
-        // Over the cap , keep the most-recent by END (unparseable sort as newest). Sort indices so we
-        // preserve the original list order among the kept entries and never collapse equal tokens.
-        let keepIdx = Set(fresh.indices
-            .sorted { (autoDetectTokenEnd(fresh[$0]) ?? .max) > (autoDetectTokenEnd(fresh[$1]) ?? .max) }
-            .prefix(Self.autoDetectDismissedMax))
-        return fresh.indices.filter { keepIdx.contains($0) }.map { fresh[$0] }
-    }
-
-    /// Run the opt-in detector over the last `daysBack` days of HR and return the single best
-    /// candidate to suggest , newest first , that is NOT already saved and NOT previously dismissed.
-    /// Returns nil when the toggle is off, there's nothing to suggest, or detection finds nothing.
-    /// PURE READ: never writes a workout. The window scans from `daysBack` days ago to now.
-    func autoDetectCandidate(daysBack: Int = 2) async -> DetectedWorkout? {
-        guard PuffinExperiment.autoDetectWorkoutsEnabled else { return nil }
+    /// Run the opt-in detector over the last `daysBack` days of HR and return the workouts in it, oldest
+    /// first, that are NOT already saved and NOT previously dismissed. Empty when the toggle is off.
+    /// PURE READ: never writes a workout. `ignoring` are saved rows the scan looks straight through: the
+    /// workouts NOOP added itself, which may still be growing. `complete` says the strap has sent everything it has;
+    /// otherwise a stretch counts only once heart rate from after its end is here, or it would end where the data does.
+    func autoDetectCandidates(daysBack: Int = 2, saved: [WorkoutRow]? = nil, complete: Bool = true,
+                              ignoring: (WorkoutRow) -> Bool = { _ in false }) async -> [DetectedWorkout] {
+        guard PuffinExperiment.autoDetectWorkoutsEnabled else { return [] }
         let now = Int(Date().timeIntervalSince1970)
         let from = now - daysBack * 86_400
         let samples = await hrSamples(from: from, to: now, limit: 200_000)
-        guard samples.count >= 2 else { return nil }
+        guard samples.count >= 2 else { return [] }
         let hr = samples.map { (ts: $0.ts, bpm: $0.bpm) }
 
         // Resting HR: most recent nightly RHR in range, else the detector's own default (60).
         let restingBpm = days.last(where: { $0.restingHr != nil })?.restingHr
 
         // Exclude every already-saved workout window (any source , strap, manual, imported, detected).
-        let saved = await workoutRows()
-        let savedSpans = saved.map { SavedWorkoutSpan(startSec: $0.startTs, endSec: $0.endTs) }
+        let rows: [WorkoutRow]
+        if let saved { rows = saved } else { rows = await workoutRows() }
+        let savedSpans = rows.filter { !ignoring($0) }.map { SavedWorkoutSpan(startSec: $0.startTs, endSec: $0.endTs) }
 
         // Workouts & GPS test mode: the published 12-minute result remains byte-identical. Aggregate,
         // local-only comparisons include that 12-minute baseline plus the 10- and 15-minute alternatives.
@@ -3266,7 +3285,7 @@ final class Repository: ObservableObject {
                 minimumSustainedMinutes: AutoWorkoutDetector.minSustainedMin,
                 path: "autoDetect")
             for line in trace { emitWorkouts(line) }
-            let labelledSpans = saved
+            let labelledSpans = rows
                 // `workoutRows()` intentionally returns long-lived history for the UI. Shadow candidates
                 // only cover this detector scan, so count labels in that same [from, now] start-time window
                 // (matching Android's range-scoped queries) or old sessions become false "missed" results.
@@ -3281,44 +3300,35 @@ final class Repository: ObservableObject {
             }
             candidates = results
         } else {
-            candidates = AutoWorkoutDetector.detect(hr: hr, restingBpm: restingBpm,
-                                                    motion: nil, savedSpans: savedSpans,
-                                                    minimumSustainedMinutes: AutoWorkoutDetector.minSustainedMin)
+            // Off the main actor: up to two days of heart rate, now read after every sync.
+            candidates = await Task.detached(priority: .utility) {
+                AutoWorkoutDetector.detect(hr: hr, restingBpm: restingBpm, motion: nil, savedSpans: savedSpans,
+                                           minimumSustainedMinutes: AutoWorkoutDetector.minSustainedMin)
+            }.value
         }
-        // The app's own bar on top of the shared detector's (`AutoWorkoutGate`): a brisk walk is not a workout.
-        return Self.selectAutoDetectCandidate(
-            candidates.filter {
-                AutoWorkoutGate.keeps($0, restingBpm: restingBpm, notified: AutoWorkoutNotifier.lastNotified)
-            },
-            autoDismissedTokens: autoDetectDismissedSpans,
+        // The app's own cut and bar on top of the shared detector's (`AutoWorkoutGate`): the workout without the
+        // walk there and the cool-down after, and no brisk walks.
+        guard !candidates.isEmpty else { return [] }
+        let found = await Task.detached(priority: .utility) {
+            let ordered = hr.sorted { $0.ts < $1.ts }
+            return candidates.flatMap { AutoWorkoutGate.workouts(in: $0, hr: ordered, restingBpm: restingBpm) }
+        }.value
+        // Only sessions that raise the heart rate for hours: a walk does not.
+        let earlierEnds = rows.filter { !ignoring($0) && $0.endTs - $0.startTs >= 20 * 60 && WorkoutTypeGuess.family($0.sport) != "walk" }.map(\.endTs)
+        var kept: [DetectedWorkout] = []
+        for w in found.sorted(by: { $0.startSec < $1.startSec }) {
+            if !complete, !hr.contains(where: { $0.ts >= w.endSec + 300 && $0.ts <= w.endSec + 1_800 }) { continue }
+            // Two parts of one session with a long break between them are both the workout.
+            let ends = earlierEnds + kept.map(\.endSec).filter { w.startSec - $0 > 30 * 60 }
+            // The motion read only where it can change the answer.
+            if AutoWorkoutGate.isAfterglow(w, hr: hr, restingBpm: restingBpm, earlierEnds: ends, running: false),
+               (await workoutFeatures(start: w.startSec, end: w.endSec))?.run ?? 0 < WorkoutTypeGuess.runningShare { continue }
+            kept.append(w)
+        }
+        return Self.undismissedCandidates(
+            kept,
+            autoDismissedTokens: UserDefaults.standard.stringArray(forKey: Self.autoDetectDismissedKey) ?? [],
             detectedDismissedTokens: dismissedDetectedSpans)
-    }
-
-    /// SAVE a suggested window as a manual-style "Workout" (generic sport , we don't claim a sport we
-    /// didn't classify). Built through the same `WorkoutSource.buildManualRow` the manual sheet uses, so
-    /// it persists exactly like a hand-entered session under the strap source. After saving, the screen
-    /// re-queries (the new saved span now excludes this window from re-suggestion).
-    @discardableResult
-    func saveDetectedWorkout(_ w: DetectedWorkout, sport: String = "Workout") async -> Bool {
-        let durationMin = max(1, w.durationMin)
-        let start = Date(timeIntervalSince1970: TimeInterval(w.startSec))
-        guard let row = WorkoutSource.buildManualRow(start: start, durationMin: durationMin,
-                                                     sport: sport, avgHr: w.avgBpm,
-                                                     energyKcal: nil) else { return false }
-        await saveManualWorkout(row)
-        return true
-    }
-
-    /// DISMISS a suggested window: record its span durably so it never re-prompts. Idempotent.
-    /// Prunes the stored list on every add (drop spans older than ~30 days + hard-cap to 200 most-recent)
-    /// so it can never grow unbounded. Byte-mirrored in the Android `AutoWorkoutPrefs.dismiss`.
-    func dismissDetectedSuggestion(_ w: DetectedWorkout) {
-        let token = Self.autoDetectToken(w)
-        var spans = autoDetectDismissedSpans
-        guard !spans.contains(token) else { return }
-        spans.append(token)
-        autoDetectDismissedSpans = prunedAutoDetectSpans(spans, now: Int(Date().timeIntervalSince1970))
-        noteSuggestionAnswered()
     }
 
     // MARK: - Workout detail (read-only helpers, additive) , #410
@@ -3345,6 +3355,14 @@ final class Repository: ObservableObject {
         let ids = Self.workoutHrDeviceIds(source: source, activeStrapId: deviceId,
                                           importedIds: importedReadIds)
         return await hrBuckets(deviceIds: ids, from: from, to: to, bucketSeconds: bucket)
+    }
+
+    /// The raw HR samples behind a workout (the same strap rows as its chart), for second-level reads such
+    /// as how far the heart rate fell in each rest.
+    func workoutHrSamples(from: Int, to: Int, source: String = "") async -> [HRSample] {
+        guard to > from else { return [] }
+        let ids = Self.workoutHrDeviceIds(source: source, activeStrapId: deviceId, importedIds: importedReadIds)
+        return await hrSamples(deviceIds: ids, from: from, to: to)
     }
 
     /// Raw HR samples binned into per-zone MINUTES for a workout window, using the age-derived

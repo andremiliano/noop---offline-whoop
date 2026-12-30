@@ -460,6 +460,30 @@
       "identity_sha256": "3ae3deb66c3c35ee32387bc72e5b565360bc1a119e7228895531952259082ae1",
       "platform": "swift",
       "rationale": "Used only by the Swift IntelligenceEngine steps-motion cache to skip per-day gravity counts while the table's rowid frontier is unchanged; a performance-only change that alters no stored or shown value, and Android's engine has no equivalent cache read."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/ManualWorkoutRescore.swift::isRecorded/2#1",
+      "identity_sha256": "b7d52d8e39f77deb9ba5fc824e310fb0d59da284235068023db8dd5c6462d88d",
+      "platform": "swift",
+      "rationale": "Used only by the Swift IntelligenceEngine to pick recorded sessions whose live heart rate covered part of the workout; the Android rescore keeps its narrower rule (Swift-only change on this branch)."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/StrandAnalytics/Sources/StrandAnalytics/ManualWorkoutRescore.swift::wasHalfCaptured/2#1",
+      "identity_sha256": "58b05aa2c0bea0889ab17e0baf80045471411f53539069c59249ed8548cdc846",
+      "platform": "swift",
+      "rationale": "Used only by the Swift IntelligenceEngine to rescore recorded sessions whose live heart rate covered part of the workout; the Android rescore keeps its narrower rule (Swift-only change on this branch)."
+    },
+    {
+      "type": "platform_specific",
+      "kind": "add-unpaired-function",
+      "identity": "swift\u0000Packages/StrandImport/Sources/StrandImport/AppleHealthAggregator.swift::rank/1#1",
+      "identity_sha256": "5be6575d0d9675b4752607b391da73829bc841678bf332842bb592184cf1a58f",
+      "platform": "swift",
+      "rationale": "Local helper that picks one Apple Health source per night; Apple Health does not exist on Android."
     }
   ]
 }

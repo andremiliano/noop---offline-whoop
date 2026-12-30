@@ -79,7 +79,11 @@ public struct YearHeatStrip: View {
 
     // Group days into week columns. weekday 0 = Monday ... 6 = Sunday.
     private struct Week: Identifiable {
-        let id = UUID()
+        /// Column index, not a fresh `UUID()`. The parent rebuilds this view (and so `weeks`) on every one of
+        /// its renders; a random id per build made every `ForEach` below treat all ~52-260 columns (up to
+        /// ~1,800 cells) as removed + inserted each time, tearing down and rebuilding the whole grid. A
+        /// positional id lets SwiftUI update cells in place; what is drawn is unchanged.
+        var id: Int
         var cells: [RecoveryDay?] // length 7, indexed by weekday row
         var monthLabel: String?
     }
@@ -89,7 +93,7 @@ public struct YearHeatStrip: View {
     private static func buildWeeks(from days: [RecoveryDay]) -> [Week] {
         guard let first = days.first?.date else { return [] }
         var weeks: [Week] = []
-        var current = Week(cells: Array(repeating: nil, count: 7), monthLabel: nil)
+        var current = Week(id: 0, cells: Array(repeating: nil, count: 7), monthLabel: nil)
         var lastMonth = -1
         // Pad the first week so the first day lands on its weekday row.
         let firstRow = weekdayRow(first)
@@ -100,7 +104,7 @@ public struct YearHeatStrip: View {
             let row = weekdayRow(day.date)
             if row == 0 && filledThisWeek > 0 {
                 weeks.append(current)
-                current = Week(cells: Array(repeating: nil, count: 7), monthLabel: nil)
+                current = Week(id: weeks.count, cells: Array(repeating: nil, count: 7), monthLabel: nil)
                 filledThisWeek = 0
             }
             current.cells[row] = day

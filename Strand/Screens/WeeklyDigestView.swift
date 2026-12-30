@@ -131,20 +131,71 @@ extension WeeklyMetric {
 
 // MARK: - Shared content
 
-/// Compact, localized range shared by the standalone digest card and the Trends week navigator.
+/// Compact, localized range shared by the standalone digest card and the Trends week navigator. Day and
+/// month order follow the reader's language ("28 dez. – 3 jan.", "Dec 28 – Jan 3").
 func weeklyDigestRangeLabel(_ digest: WeeklyDigest) -> String {
-    "\(weeklyDigestShortDate(digest.weekStart))–\(weeklyDigestShortDate(digest.weekEnd))"
+    guard let a = weekDate(digest.weekStart), let b = weekDate(digest.weekEnd) else { return digest.weekStart }
+    let f = DateIntervalFormatter()
+    f.locale = .autoupdatingCurrent
+    f.timeZone = TimeZone(identifier: "UTC")
+    f.dateTemplate = "dMMM"
+    return f.string(from: a, to: b)
 }
 
-/// "Jun 8" from "2026-06-08", via the engine's own pure parse (no Calendar).
-private func weeklyDigestShortDate(_ ymd: String) -> String {
-    guard let (_, month, day) = WeeklyDigestEngine.parseYMD(ymd) else { return ymd }
-    let months = [String(localized: "Jan"), String(localized: "Feb"), String(localized: "Mar"),
-                  String(localized: "Apr"), String(localized: "May"), String(localized: "Jun"),
-                  String(localized: "Jul"), String(localized: "Aug"), String(localized: "Sep"),
-                  String(localized: "Oct"), String(localized: "Nov"), String(localized: "Dec")]
-    let name = (1...12).contains(month) ? months[month - 1] : "\(month)"
-    return "\(name) \(day)"
+private func weekDate(_ ymd: String) -> Date? {
+    guard let (year, month, day) = WeeklyDigestEngine.parseYMD(ymd) else { return nil }
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = TimeZone(identifier: "UTC") ?? .current
+    return c.date(from: DateComponents(year: year, month: month, day: day))
+}
+
+/// English keeps the engine's own sentences (Android's twin prints the same); other languages word the facts.
+private var readsEnglish: Bool { Bundle.main.preferredLocalizations.first?.hasPrefix("en") ?? true }
+
+extension BalanceRead {
+    var localizedSentence: String {
+        switch self {
+        case .overreaching: return String(localized: "Your Effort outpaced your Charge this week: you leaned into the red. Watch for a recovery dip.")
+        case .balanced: return String(localized: "Effort and Charge tracked together this week: a sustainable load.")
+        case .underloaded: return String(localized: "You carried more Charge than you spent this week: there's room to push if you want it.")
+        case .insufficient: return String(localized: "Not enough Effort and Charge days this week to read your balance.")
+        }
+    }
+}
+
+extension WeeklyFocus {
+    var localizedSentence: String {
+        if readsEnglish { return sentence }
+        switch self {
+        case let .mover(metric, up, magnitude, now, before, goodness):
+            let name = metric.localizedName
+            let fact = up
+                ? String(localized: "\(name): up \(magnitude) on last week (average \(now), was \(before)).")
+                : String(localized: "\(name): down \(magnitude) on last week (average \(now), was \(before)).")
+            if goodness > 0 { return fact + " " + String(localized: "A good sign.") }
+            return goodness < 0 ? fact + " " + String(localized: "Worth a look.") : fact
+        case let .balance(read): return read.localizedSentence
+        case let .thinWeek(days): return String(localized: "Too early to compare this week. Days with data: \(days).")
+        case let .thinLastWeek(days): return String(localized: "Last week is a rough comparison. Days with data: \(days).")
+        case let .steadyRest(points): return String(localized: "A steady week: Rest held even (±\(points)) and nothing moved much.")
+        case .steady: return String(localized: "A steady week: no metric moved meaningfully from last week.")
+        }
+    }
+}
+
+extension ActivityCost {
+    var localizedSentence: String {
+        if readsEnglish { return sentence() }
+        let points = Int(abs(delta).rounded())
+        if abs(delta) < ActivityCostEngine.barelyMovesPoints {
+            return String(localized: "These sessions barely change your Charge the next day (sessions: \(n)).")
+        }
+        let head = delta >= 0
+            ? String(localized: "Charge the morning after these sessions: usually \(points) lower (sessions: \(n)).")
+            : String(localized: "Charge the morning after these sessions: usually \(points) higher (sessions: \(n)).")
+        guard let days = daysToBaseline else { return head }
+        return head + " " + String(localized: "Days to get back to normal: about \(days).")
+    }
 }
 
 /// The inner content shared by the card and the full screen. `compact` trims the
@@ -300,13 +351,13 @@ struct WeeklyDigestContent: View {
     @ViewBuilder
     private var detailCard: some View {
         let signals = secondarySignals
-        let hasFocal = !digest.focalPoints.isEmpty
+        let hasFocal = !digest.focus.isEmpty
         if hasFocal || !signals.isEmpty || !compact {
             NoopCard {
                 VStack(alignment: .leading, spacing: 14) {
                     if hasFocal {
                         VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(digest.focalPoints.enumerated()), id: \.offset) { _, line in
+                            ForEach(Array(digest.focus.map(\.localizedSentence).enumerated()), id: \.offset) { _, line in
                                 focalRow(line)
                             }
                         }
@@ -406,7 +457,7 @@ struct WeeklyDigestContent: View {
                     .font(StrandFont.footnote)
                     .foregroundStyle(StrandPalette.textTertiary)
             }
-            Text(digest.balance.sentence)
+            Text(digest.balance.localizedSentence)
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -648,7 +699,7 @@ private struct DigestScoreCard: View {
     private var deltaSigned: String {
         guard summary.weekOverWeek.current.n > 0, summary.weekOverWeek.previous.n > 0 else { return deltaText }
         let sign = summary.wowDelta > 0 ? "+" : (summary.wowDelta < 0 ? "−" : "")
-        return "\(sign)\(deltaText)"
+        return deltaText.hasPrefix("<") ? deltaText : "\(sign)\(deltaText)"   // "−<1%" reads as a typo
     }
 }
 

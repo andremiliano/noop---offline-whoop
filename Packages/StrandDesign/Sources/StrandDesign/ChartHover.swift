@@ -251,4 +251,27 @@ public struct PositionedTooltip: View {
     .preferredColorScheme(.dark)
 }
 #endif
+// MARK: - Touch scrub
+
+extension View {
+    /// Touch twin of a chart's pointer hover: press and hold, then drag to move `x` (chart-local).
+    /// The hold comes first so a scroll never touches the chart: an earlier plain drag fired on any
+    /// diagonal scroll and redrew the chart every frame. Set without animation so the chart does not
+    /// re-run its draw-on while scrubbing. `clamp` keeps `x` inside the plot.
+    public func chartTouchScrub(_ x: Binding<CGFloat?>, enabled: Bool = true,
+                                clamp: ClosedRange<CGFloat>? = nil) -> some View {
+        gesture(LongPressGesture(minimumDuration: 0.2)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onChanged { value in
+                guard case .second(true, let drag?) = value else { return }
+                let raw = drag.location.x
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) { x.wrappedValue = clamp.map { min(max(raw, $0.lowerBound), $0.upperBound) } ?? raw }
+            }
+            .onEnded { _ in x.wrappedValue = nil },
+            including: enabled ? .all : .none)
+    }
+}
+
 #endif

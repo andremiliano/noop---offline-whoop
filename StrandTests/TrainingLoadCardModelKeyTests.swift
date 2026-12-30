@@ -69,4 +69,40 @@ final class TrainingLoadCardModelKeyTests: XCTestCase {
         let withZero = days(5) { i in i == 2 ? 0 : Double(i) }
         XCTAssertNotEqual(TrainingLoadCard.modelKey(for: withNil), TrainingLoadCard.modelKey(for: withZero))
     }
+
+    /// Today's Effort is still growing, so the model ends on the last finished day that has one.
+    @MainActor func testTodayAndDaysWithoutEffortDoNotMoveTheModel() {
+        let finished = days(28) { 40 + Double($0 % 5) }
+        let base = TrainingLoadCard.computeResult(days: finished, today: "2026-01-29")
+        XCTAssertTrue(base.isAvailable)
+        let withToday = finished + [metric(day: "2026-01-29", strain: 2)]
+        XCTAssertEqual(TrainingLoadCard.computeResult(days: withToday, today: "2026-01-29").balance, base.balance)
+        let withBlank = finished + [metric(day: "2026-01-29", strain: nil), metric(day: "2026-01-30", strain: nil)]
+        XCTAssertEqual(TrainingLoadCard.computeResult(days: withBlank, today: "2026-01-30").balance, base.balance)
+    }
+
+    @MainActor func testBodyAgeWeekIsSevenCalendarDaysAndSkipsTodaysSteps() {
+        func night(_ day: String, steps: Int) -> DailyMetric {
+            DailyMetric(day: day, totalSleepMin: 420, efficiency: 0.9, deepMin: nil, remMin: nil, lightMin: nil,
+                        disturbances: nil, restingHr: 50, avgHrv: 60, recovery: nil, strain: nil,
+                        exerciseCount: nil, steps: steps)
+        }
+        let rows = [night("2026-01-01", steps: 1_000), night("2026-01-10", steps: 8_000), night("2026-01-12", steps: 300)]
+        XCTAssertEqual(VitalityBreakdown.week(rows).map(\.day), ["2026-01-10", "2026-01-12"])
+        XCTAssertEqual(VitalityBreakdown.inputs(days: rows, age: 30, today: "2026-01-12").steps, 8_000)
+        XCTAssertEqual(rows[0].efficiencyPct ?? 0, 90, accuracy: 0.001)
+    }
+
+    /// The Trends / Training Load fast day parse must resolve every day exactly as the
+    /// `yyyy-MM-dd` UTC DateFormatter it replaced, including the strings that formatter rejects.
+    func testDayDateMatchesFormatter() {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        let start = f.date(from: "1990-01-01")!
+        var strings = (0..<(60 * 366)).map { f.string(from: start.addingTimeInterval(Double($0) * 86_400)) }
+        strings += ["2024-02-29", "2023-02-29", "2024-02-30", "2024-13-01", "2024-00-10", "2024-1-5", "", "nope"]
+        for s in strings { XCTAssertEqual(HostedTrendData.dayDate(s), f.date(from: s), s) }
+    }
 }

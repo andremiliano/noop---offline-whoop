@@ -310,7 +310,7 @@ enum CoachBriefScheduler {
     private static func postNotification(title: String, body: String, isRetry: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = title
-        content.body = body
+        content.body = body.coachNotification
         content.sound = .default
         content.categoryIdentifier = notificationCategoryId
         // Immediate delivery (trigger nil) — this fires the moment generation completes, it is not a

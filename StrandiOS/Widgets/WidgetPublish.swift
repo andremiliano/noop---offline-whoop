@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import WidgetKit
+import StrandDesign
 
 extension WidgetSnapshot {
     /// The ACTIVE device's charge for the widget (#2075).
@@ -21,6 +22,26 @@ extension WidgetSnapshot {
             whoopPct: model.live.batteryPct,
             ringPct: model.live.ouraBatteryPct,
         )
+    }
+
+    /// The live heart rate, else the newest SAVED reading when it is under five minutes old. A strap that
+    /// banks history without streaming live HR (a 5/MG between realtime sessions) otherwise left every
+    /// widget's heart rate blank while the data was arriving all along.
+    @MainActor
+    static func shownBpm(from model: AppModel, now: Date) async -> Int? {
+        if let live = model.bpm ?? model.live.heartRate { return live }
+        let t = Int(now.timeIntervalSince1970)
+        guard let newest = await model.repo.hrSamples(from: t - 300, to: t, limit: 400).last, newest.bpm > 0
+        else { return nil }
+        return Int(newest.bpm)
+    }
+
+    /// Today's steps exactly as Today shows them: the live strap count where it is ahead of the stored day.
+    @MainActor
+    static func stepsToday(from model: AppModel, now: Date) -> Int? {
+        let stored = model.repo.days.last(where: { $0.day == Repository.localDayKey(now) })?.steps.map(Double.init)
+        let live = TodayLive.steps(ticks: TodayLive.shared.stepTicks(on: now), ticksPerStep: model.profile.stepTicksPerStep)
+        return [stored, live].compactMap { $0 }.max().map { Int($0) }
     }
 
     /// Build a glance snapshot from the live app state and publish it to the shared App Group, then
@@ -73,7 +94,8 @@ extension WidgetSnapshot {
         let effortScale = UnitPrefs.resolveEffortScale(
             UserDefaults.standard.string(forKey: UnitPrefs.effortScaleKey) ?? ""
         )
-        let strain = day?.strain
+        // Effort is today's own and never carried: yesterday's number under today would be a false statement.
+        let strain = model.repo.today?.strain
         let effortDisplay: String? = strain.map { stored in
             if effortScale == .whoop {
                 return String(format: "%.1f", UnitFormatter.effortValue(stored, scale: .whoop))
@@ -94,13 +116,24 @@ extension WidgetSnapshot {
                 StressPoint(ts: Int64($0.startTs), level: $0.level, moving: $0.maskedForActivity)
             }
         }
+        // Two weeks only: an older session is no longer news, and the read stays small. Read before the stored
+        // snapshot below, so a sleep or live publish landing meanwhile is not overwritten with older values.
+        let lastWorkout = await model.repo.workoutRows(days: 14).first.map { w in
+            LastWorkout(sport: WorkoutSource.editableSport(w.sport), sportLabel: WorkoutSource.displaySport(w.sport),
+                        start: Date(timeIntervalSince1970: TimeInterval(w.startTs)),
+                        minutes: max(1, (w.endTs - w.startTs) / 60),
+                        effort: w.strain.map { Int($0.rounded()) },
+                        effortDisplay: w.strain.map { UnitFormatter.effortDisplay($0, scale: effortScale) })
+        }
         // Loaded ONCE for the carry-forward below. Reaching for `load()` in each of the two arguments
         // would decode the App Group blob twice on any publish that could not score, and this file
         // already went to the trouble of removing one such decode from the live path.
-        let storedStress: WidgetSnapshot? = stress == nil ? load() : nil
-        let snap = WidgetSnapshot(
+        let stored = load()
+        let storedStress: WidgetSnapshot? = stress == nil ? stored : nil
+        let bodyAge = (await model.repo.exploreSeries(key: "body_age", source: "my-whoop")).last?.value
+        var snap = WidgetSnapshot(
             recovery: day?.recovery.map { Int($0.rounded()) },
-            bpm: model.bpm ?? model.live.heartRate,
+            bpm: await shownBpm(from: model, now: now),
             batteryPct: activeBatteryPct(from: model),
             bonded: model.live.bonded,
             updated: Date(),
@@ -114,9 +147,44 @@ extension WidgetSnapshot {
             // nil when the curve could not be scored at all, which must not blank a widget that already
             // has one: carry the stored values forward instead of publishing an absence.
             stressSeries: stressPoints ?? storedStress?.stressSeries,
-            stressDay: stress?.day ?? storedStress?.stressDay
+            stressDay: stress?.day ?? storedStress?.stressDay,
+            chartStyle: UserDefaults.standard.string(forKey: ChartStyle.storageKey),
+            bodyAge: bodyAge,
+            age: model.profile.age > 0 ? model.profile.age : nil
         )
+        // Sleep fields are Today's (`publishSleep`); this path does not build them, so it keeps them.
+        snap.lastNightAsleepMin = stored?.lastNightAsleepMin
+        snap.lastNightEfficiency = stored?.lastNightEfficiency
+        snap.lastNightWake = stored?.lastNightWake
+        snap.tonightBedtime = stored?.tonightBedtime
+        snap.tonightWake = stored?.tonightWake
+        snap.tonightNeedMin = stored?.tonightNeedMin
+        snap.steps = stepsToday(from: model, now: now)
+        // The same typical day Today's Steps tile states: the middle of the last 14 days that have a count.
+        let pastSteps = days.filter { $0.day < Repository.localDayKey(now) }.suffix(14).compactMap { $0.steps }
+            .map(Double.init).filter { $0 > 0 }
+        snap.stepsTypical = pastSteps.isEmpty ? nil : Int(UsualRange.percentile(pastSteps.sorted(), 0.5).rounded())
+        if let day, let baselines = model.repo.chargeBaselines(forDay: day.day) {
+            snap.hrvNormal = baselines.hrv.usable ? Int(baselines.hrv.baseline.rounded()) : nil
+            snap.restingHrNormal = baselines.restingHR.usable ? Int(baselines.restingHR.baseline.rounded()) : nil
+        }
+        snap.lastWorkout = lastWorkout
         saveAndReloadIfChanged(snap)
+    }
+
+    /// Last night and tonight for the Sleep widget, from the model and plan Today has just built, so the
+    /// widget states exactly what Today does. Skipped until a full publish has written a first snapshot.
+    @MainActor
+    static func publishSleep(asleepMin: Double?, efficiency: Double?, nightEnd: Date?, bedtime: Date?, wake: Date?, needMin: Double?) {
+        guard var snap = load() else { return }
+        let previous = snap
+        snap.lastNightAsleepMin = asleepMin.map { Int($0.rounded()) }
+        snap.lastNightEfficiency = efficiency.map { Int($0.rounded()) }
+        snap.lastNightWake = nightEnd
+        snap.tonightBedtime = bedtime
+        snap.tonightWake = wake
+        snap.tonightNeedMin = needMin.map { Int($0.rounded()) }
+        saveAndReloadIfChanged(snap, previous: previous)
     }
 
     /// Publish fields that come directly from the live BLE state without re-reading the Rest metric
@@ -137,7 +205,8 @@ extension WidgetSnapshot {
         // rewrote it between here and the save); hand it to the dedup so the live path reads the App Group
         // ONCE per tick instead of loading it again inside saveAndReloadIfChanged.
         let previous = snap
-        snap.bpm = model.bpm ?? model.live.heartRate
+        snap.bpm = await shownBpm(from: model, now: now)
+        snap.steps = stepsToday(from: model, now: now)
         snap.batteryPct = Self.activeBatteryPct(from: model)
         snap.bonded = model.live.bonded
         snap.updated = now

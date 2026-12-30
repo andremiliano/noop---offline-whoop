@@ -23,6 +23,8 @@ public struct WatchScoreSnapshot: Codable, Equatable, Sendable {
 
     /// Effort (strain) on NOOP's 0 to 100 axis. `nil` when there is no usable HR window for the day.
     public var effort: Double?
+    /// `effort` as text on the scale chosen on the phone; nil in older payloads, which show the 0 to 100 number.
+    public var effortDisplay: String?
     /// True when Effort is still calibrating. `effort` is `nil` while this is true.
     public var effortCalibrating: Bool
 
@@ -54,7 +56,8 @@ public struct WatchScoreSnapshot: Codable, Equatable, Sendable {
                 effort: Double?, effortCalibrating: Bool,
                 rest: Double?, restCalibrating: Bool,
                 hr: Int?, sleepSummary: String, asOf: Date,
-                scoreDay: String? = nil) {
+                scoreDay: String? = nil, effortDisplay: String? = nil) {
+        self.effortDisplay = effortDisplay
         self.charge = charge
         self.chargeCalibrating = chargeCalibrating
         self.effort = effort

@@ -2038,27 +2038,48 @@ final class IntelligenceEngine: ObservableObject {
         // fold take its UserDefaults default while the trace read its own copy would leave a window -
         // however small - where a diagnostic describes a fold the score did not perform.
         let hrvEpoch = Baselines.hrvBaselineEpoch()
-        let hrvHistory = ChargeBaselines.history(imported: importedNights { $0.avgHrv }, own: ownNights(nightlyHrvByDay),
-                                                 anchorDay: newestDay, cfg: hrvCfg, baselineEpoch: hrvEpoch)
-        let rhrHistory = ChargeBaselines.history(imported: importedNights { $0.restingHr.map(Double.init) },
-                                                 own: ownNights(nightlyRhrByDay),
-                                                 anchorDay: newestDay, cfg: rhrCfg, baselineEpoch: recoveryEpoch)
-        let respHistory = ChargeBaselines.history(imported: importedNights { $0.respRateBpm }, own: ownNights(nightlyRespByDay),
-                                                  anchorDay: newestDay, cfg: respCfg, baselineEpoch: respEpoch)
-        // Skin temperature has no imported counterpart (imported rows carry skinTempDevC, not the raw mean),
-        // so its history is the own nights alone.
-        let skinHistory = ChargeBaselines.history(imported: [], own: ownNights(nightlySkinByDay),
-                                                  anchorDay: newestDay, cfg: skinCfg, baselineEpoch: recoveryEpoch)
-        // Resp baseline gated on `usable`: RecoveryScorer includes the resp term whenever a
-        // baseline object is present , a CALIBRATING (<4-night) baseline would let one noisy
-        // RSA night move recovery (mirrors the skin-temp use-site gate; honest cold-start).
-        let respFold = Baselines.foldHistory(respHistory.values, dayKeys: respHistory.dayKeys, cfg: respCfg,
-                                             baselineEpoch: respEpoch)
-        // Skin-temp gated the same way for consistency: its only use-site re-checks `.usable`
-        // (AnalyticsEngine's skinTempDevC guard) so this is belt-and-suspenders, but it stops a
-        // future use-site from trusting a CALIBRATING baseline. (PR #97 review.)
-        let skinFold = Baselines.foldHistory(skinHistory.values, dayKeys: skinHistory.dayKeys, cfg: skinCfg,
-                                             baselineEpoch: recoveryEpoch)
+        // A night is judged against the nights before it, never later ones. The baselines used to end on today
+        // for the whole rescored window, so a finished day's Charge kept moving for three weeks. Nights older
+        // than this pass scored come from their stored rows; a freshly scored night wins its day.
+        let priorNights = (try? await store.dailyMetrics(
+            deviceId: computedId,
+            from: AnalyticsEngine.dayString(nowLocalMidnight - (maxDays - 1 + ChargeBaselines.windowDays) * 86_400,
+                                            offsetSec: tzOffset),
+            to: oldestDay)) ?? []
+        func ownWithPrior(_ fresh: [String: Double?], _ stored: (DailyMetric) -> Double?) -> [(day: String, value: Double?)] {
+            priorNights.filter { fresh[$0.day] == nil }.map { (day: $0.day, value: stored($0)) } + ownNights(fresh)
+        }
+        let ownHrv = ownWithPrior(nightlyHrvByDay) { $0.avgHrv }
+        let ownRhr = ownWithPrior(nightlyRhrByDay) { $0.restingHr.map(Double.init) }
+        let ownResp = ownWithPrior(nightlyRespByDay) { $0.respRateBpm }
+        let ownSkin = ownWithPrior(nightlySkinByDay) { $0.skinTempC }
+        let importedHrv = importedNights { $0.avgHrv }
+        let importedRhr = importedNights { $0.restingHr.map(Double.init) }
+        let importedResp = importedNights { $0.respRateBpm }
+        typealias ChargeHistories = (hrv: ChargeBaselines.History, rhr: ChargeBaselines.History,
+                                     resp: ChargeBaselines.History, skin: ChargeBaselines.History)
+        func histories(endingOn anchor: String) -> ChargeHistories {
+            // Skin temperature has no imported counterpart (imported rows carry skinTempDevC, not the raw
+            // mean), so its history is the own nights alone.
+            (ChargeBaselines.history(imported: importedHrv, own: ownHrv, anchorDay: anchor, cfg: hrvCfg, baselineEpoch: hrvEpoch),
+             ChargeBaselines.history(imported: importedRhr, own: ownRhr, anchorDay: anchor, cfg: rhrCfg, baselineEpoch: recoveryEpoch),
+             ChargeBaselines.history(imported: importedResp, own: ownResp, anchorDay: anchor, cfg: respCfg, baselineEpoch: respEpoch),
+             ChargeBaselines.history(imported: [], own: ownSkin, anchorDay: anchor, cfg: skinCfg, baselineEpoch: recoveryEpoch))
+        }
+        func baselines(_ h: ChargeHistories) -> AnalyticsEngine.ProfileBaselines {
+            // Resp and skin are gated on `usable`: a calibrating (<4-night) baseline would let one noisy night
+            // move Charge. HRV honours noop.hrvBaselineEpoch; the rest noop.recoveryBaselineEpoch, so the
+            // manual Recalibrate restarts the whole build-up together.
+            let resp = Baselines.foldHistory(h.resp.values, dayKeys: h.resp.dayKeys, cfg: respCfg, baselineEpoch: respEpoch)
+            let skin = Baselines.foldHistory(h.skin.values, dayKeys: h.skin.dayKeys, cfg: skinCfg, baselineEpoch: recoveryEpoch)
+            return AnalyticsEngine.ProfileBaselines(
+                hrv: Baselines.foldHistory(h.hrv.values, dayKeys: h.hrv.dayKeys, cfg: hrvCfg, baselineEpoch: hrvEpoch),
+                restingHR: Baselines.foldHistory(h.rhr.values, dayKeys: h.rhr.dayKeys, cfg: rhrCfg, baselineEpoch: recoveryEpoch),
+                resp: resp.usable ? resp : nil,
+                skinTemp: skin.usable ? skin : nil)
+        }
+        let newestHistories = histories(endingOn: newestDay)
+        let hrvHistory = newestHistories.hrv
         // #1614: the per-night HRV fold, traced. HRV ONLY, deliberately: it is Charge's dominant driver
         // and the one whose spread the score divides by, so tracing all four baselines would quadruple
         // the log for the three that are not the question being asked. Capped at the last 14 nights,
@@ -2068,23 +2089,22 @@ final class IntelligenceEngine: ObservableObject {
         // what each of the four baselines was folded from (own nights, or own nights still seeded by the
         // import), read off the same histories the folds below consume.
         if TestCentre.active(.recovery) {
-            diagnosticSink?(ChargeBaselines.logLine(anchorDay: newestDay, hrv: hrvHistory, restingHR: rhrHistory,
-                                                    resp: respHistory, skin: skinHistory), .recovery)
+            diagnosticSink?(ChargeBaselines.logLine(anchorDay: newestDay, hrv: hrvHistory, restingHR: newestHistories.rhr,
+                                                    resp: newestHistories.resp, skin: newestHistories.skin), .recovery)
             let traced = Baselines.foldHistoryTrace(hrvHistory.values, dayKeys: hrvHistory.dayKeys, cfg: hrvCfg,
                                                     metric: "hrv",
                                                     baselineEpoch: hrvEpoch,
                                                     tail: 14)
             for line in traced.lines { diagnosticSink?(line, .recovery) }
         }
-        let baselines2 = AnalyticsEngine.ProfileBaselines(
-            // HRV honours noop.hrvBaselineEpoch; rhr/resp/skin honour noop.recoveryBaselineEpoch via their
-            // parallel day keys, so the manual Recalibrate restarts the whole Charge build-up together.
-            hrv: Baselines.foldHistory(hrvHistory.values, dayKeys: hrvHistory.dayKeys, cfg: hrvCfg,
-                                       baselineEpoch: hrvEpoch),
-            restingHR: Baselines.foldHistory(rhrHistory.values, dayKeys: rhrHistory.dayKeys, cfg: rhrCfg,
-                                             baselineEpoch: recoveryEpoch),
-            resp: respFold.usable ? respFold : nil,
-            skinTemp: skinFold.usable ? skinFold : nil)
+        var baselinesByDay: [String: AnalyticsEngine.ProfileBaselines] = [:]
+        for night in scoredNights where baselinesByDay[night.daily.day] == nil {
+            baselinesByDay[night.daily.day] = baselines(histories(endingOn: night.daily.day))
+        }
+        // The first nights of a new wearer have no baseline before them. They are scored once, against the
+        // first one that became usable, as they always were, rather than left blank for good.
+        let firstUsable = baselinesByDay.sorted { $0.key < $1.key }.first { $0.value.hrv?.usable == true }?.value
+            ?? baselines(newestHistories)
 
         // Real (non-detected) workouts in the scored window, used to de-duplicate detected bouts so a
         // user who BOTH has real sessions AND wears the strap doesn't see the same session twice (the
@@ -2220,32 +2240,34 @@ final class IntelligenceEngine: ObservableObject {
             // is stable under a bedtime edit (only the onset/`startTsAdjusted` moves), so end-day is the
             // right key. Filtering here keeps a single-night edit overriding only its OWN night instead of
             // every night. `effectiveStartTs` (the #318 user-corrected onset) is preserved on the row.
+            let ownBaselines = baselinesByDay[night.daily.day]
+            let nightBaselines = ownBaselines?.hrv?.usable == true ? ownBaselines! : firstUsable
             let dayEditedRows = Self.editedRowsForDay(editedRows, day: night.daily.day, tzOffsetSeconds: tzOffset)
             let editsByStart = Dictionary(dayEditedRows.map { ($0.startTs, $0) }, uniquingKeysWith: { a, _ in a })
             var daily = sleepEditedDaily(night.daily, detected: night.cachedSleep, editsByStart: editsByStart,
                                          habitualMidsleepSec: habitualMidsleepSec)
             daily = DayCycleIntelligenceIntegration.applying(physiologicalSteps, to: daily)
             daily = Self.recomputeRecoveryDaily(daily, nightlySkinTempC: night.nightlySkin,
-                                               baselines: baselines2)
+                                               baselines: nightBaselines)
             let recovery = daily.recovery
             let skinDev = daily.skinTempDevC
             // Charge term-breakdown trace (Group G): only when the Recovery test mode is on. Emits which
             // term moved Charge and which was nil and forced the renorm, tagged `.recovery`. The trace's
             // score is RecoveryScorer.recovery verbatim, so the `recovery` written above is unchanged.
             if recoveryTraceActive {
-                for line in recoveryTraceLines(daily, baselines2) { diagnosticSink?(line, .recovery) }
+                for line in recoveryTraceLines(daily, nightBaselines) { diagnosticSink?(line, .recovery) }
             }
             let source = DaySource.classify(day: daily.day, importedWhoopDays: importedWhoopDays,
                                             appleHealthDays: appleHealthDays)
             // SHARED CONTRACT enrichment: the ordered Charge driver list + the relative skin-temp marker,
             // built from the SAME inputs `recomputeRecovery` reads so the rows can never disagree with the
             // headline. Both are empty/nil pre-baseline (cold-start), matching the score's own null-honesty.
-            let drivers = recomputeChargeDrivers(daily, baselines2)
+            let drivers = recomputeChargeDrivers(daily, nightBaselines)
             let skinRel = RecoveryScorer.skinTempRelative(deviationC: skinDev)
             // Honest per-day Charge confidence (A3): the strap night reads `.solid`/`.building`/`.calibrating`
             // off the HRV baseline state rather than a blanket `.solid`, so a thin/provisional baseline shows
             // EST. not REL. Pure presentation upstream of the UI; the score itself is unchanged.
-            let chargeConf = ScoreConfidence.charge(recovery: recovery, hrvBaseline: baselines2.hrv)
+            let chargeConf = ScoreConfidence.charge(recovery: recovery, hrvBaseline: nightBaselines.hrv)
             out.append(Computed(day: daily.day, recovery: recovery, strain: daily.strain,
                                 sleepMin: daily.totalSleepMin, hrv: daily.avgHrv,
                                 rhr: daily.restingHr, source: source, confidence: chargeConf,
@@ -2611,14 +2633,12 @@ final class IntelligenceEngine: ObservableObject {
         // optional VO₂max when a waist is set) under the same "-noop" source. Idempotent on the Saturday
         // key, so the number refines through the week and finalises on Saturday. Engine = FitnessAgeEngine
         // (StrandAnalytics), fully unit-tested; the body term cancels so the headline needs no body metric.
-        let fa7 = dailies.sorted { $0.day < $1.day }.suffix(7)
-        let faRHRs = fa7.compactMap { $0.restingHr }.map(Double.init)
         // The Fitness Age gate + compute read the PERSISTED/MERGED last-7 days , the SAME history the
         // readiness card + dashboard show , NOT this pass's freshly scored `dailies`. A recompute only
         // re-scores nights whose raw HR still lives in the store, so a nightly wearer whose card reads
         // "7 of 7 nights" could still leave the engine seeing <4 RHR nights on `dailies`, and Fitness Age
         // never computed (Vitality did , it needs only 3 of ANY input, which is why Body Age showed but
-        // Fitness Age did not). Kept SEPARATE from `fa7` so Vitality (below), which already computes, is
+        // Fitness Age did not). Kept SEPARATE from this pass's rows so Vitality (below), which already computes, is
         // untouched. Gate on the UNION of the pre-rewrite persisted history and THIS pass's fresh scores
         // (by day, fresh wins), so an RHR night counts whether it survives in the store, was just scored,
         // or came from an import. The gate + compute live in `fitnessAgeRows`, shared with the manual
@@ -2644,22 +2664,17 @@ final class IntelligenceEngine: ObservableObject {
         // Vitality (0–100) + Body Age. VitalityEngine gates on ≥3 inputs, so a sparse week writes nothing.
         // (VO₂max is omitted here , fitness is already its own Fitness Age headline; Vitality leans on
         // resting HR, sleep duration + regularity, HRV-vs-age-norm, and steps.)
-        let vNights = fa7.compactMap { $0.totalSleepMin }.map { Double($0) / 60.0 }.filter { $0 > 0 }
-        let vHRVs = fa7.compactMap { $0.avgHrv }
-        let vSteps = fa7.compactMap { $0.steps }.map(Double.init)
-        let vInputs = VitalityEngine.Inputs(
-            chronoAge: Double(profile.age),
-            restingHR: faRHRs.isEmpty ? nil : IntelligenceEngine.medianOf(faRHRs),
-            sleepHours: vNights.isEmpty ? nil : vNights.reduce(0, +) / Double(vNights.count),
-            sleepConsistency: VitalityEngine.sleepConsistency(nightlyHours: vNights),
-            rmssd: vHRVs.isEmpty ? nil : IntelligenceEngine.medianOf(vHRVs),
-            rmssdNorm: VitalityEngine.rmssdNorm(forAge: Double(profile.age)),
-            steps: vSteps.isEmpty ? nil : vSteps.reduce(0, +) / Double(vSteps.count))
-        if let vRes = VitalityEngine.compute(vInputs) {
-            let satKey = IntelligenceEngine.saturdayKey(onOrBefore: newestDay)
+        // Inputs come from the one place that builds them, so the breakdown a screen shows and this number agree.
+        let vWeek = VitalityBreakdown.week(dailies)
+        let vSatKey = IntelligenceEngine.saturdayKey(onOrBefore: newestDay)
+        let vNightCount = vWeek.filter { ($0.totalSleepMin ?? 0) > 0 }.count
+        // A week with no night of its own keeps the last value instead of restating old nights under a new date.
+        let vFresh = (vWeek.last { $0.totalSleepMin != nil }?.day ?? "") >= vSatKey
+        if vFresh, vNightCount >= VitalityBreakdown.minNights,
+           let vRes = VitalityEngine.compute(VitalityBreakdown.inputs(days: dailies, age: profile.age, today: newestDay)) {
             _ = try? await store.upsertMetricSeries([
-                MetricPoint(day: satKey, key: "vitality", value: vRes.vitality),
-                MetricPoint(day: satKey, key: "body_age", value: vRes.bodyAge),
+                MetricPoint(day: vSatKey, key: "vitality", value: vRes.vitality),
+                MetricPoint(day: vSatKey, key: "body_age", value: vRes.bodyAge),
             ], deviceId: computedId)
         }
 
@@ -3041,7 +3056,7 @@ final class IntelligenceEngine: ObservableObject {
         // today and the tail is the oldest day in the window. Taking the last match would have scored
         // today's workout against a resting HR up to `maxDays` old.
         let measuredResting = out.first(where: { $0.rhr != nil })?.rhr.map(Double.init)
-        await rescoreManualWorkouts(store: store, profile: up, restingHR: measuredResting,
+        await rescoreManualWorkouts(store: store, strapId: regActiveId, profile: up, restingHR: measuredResting,
                                     effortMethod: effortMethodGlobal)
 
         results = out
@@ -3218,7 +3233,7 @@ final class IntelligenceEngine: ObservableObject {
     /// window, recompute from it. Conservative + idempotent: only `manual` rows that look under-scored
     /// (negligible calories), and only when the recompute is a genuine improvement , so a well-scored
     /// 4.0 workout is never touched and a still-sparse window is a no-op.
-    private func rescoreManualWorkouts(store: WhoopStore, profile up: UserProfile,
+    private func rescoreManualWorkouts(store: WhoopStore, strapId: String, profile up: UserProfile,
                                        restingHR: Double? = nil,
                                        // #1545: the recipe THIS PASS scored its days with, threaded in
                                        // rather than re-read. Re-reading would let a toggle flipped
@@ -3227,23 +3242,32 @@ final class IntelligenceEngine: ObservableObject {
                                        // threading exists to prevent. Twin of the Kotlin parameter.
                                        effortMethod: StrainScorer.Method = .edwards) async {
         let now = Int(Date().timeIntervalSince1970)
-        let since = now - 14 * 86_400
-        guard let rows = try? await store.workouts(deviceId: deviceId, from: since, to: now, limit: 200)
-        else { return }
+        // Once over the last four months, for the sessions saved before this looked under the strap's own id.
+        let repairKey = "noop.workoutRescoreRepair.v1"
+        let repaired = UserDefaults.standard.bool(forKey: repairKey)
+        let since = now - (repaired ? 14 : 120) * 86_400
+        // Workouts and heart rate can sit under the active strap's id or the canonical one.
+        let ids = strapId == deviceId ? [deviceId] : [strapId, deviceId]
         let hrMax = Double(profile.hrMax)
+        for id in ids {
+        guard let rows = try? await store.workouts(deviceId: id, from: since, to: now, limit: 500) else { continue }
         var updated: [WorkoutRow] = []
-        // A manual row is eligible when it looks under-scored (negligible kcal, #137) OR it's missing
-        // strain (the merged-workout case, where kcal is the SUM of inputs so it never looks under-scored
-        // yet Effort stays blank forever). `improves` then accepts a strain-only gain for the latter.
+        // Eligible: negligible kcal (#137), no strain (a merged row, whose kcal is the SUM of its inputs), or a
+        // recorded session whose live heart rate may have covered only part of it.
         for row in rows where row.source == "manual"
-            && (ManualWorkoutRescore.looksUnderScored(currentKcal: row.energyKcal) || row.strain == nil) {
-            guard let samples = try? await store.hrSamples(deviceId: deviceId, from: row.startTs,
-                                                           to: row.endTs, limit: 20_000),
-                  let s = ManualWorkoutRescore.scored(windowSamples: samples, profile: up, hrMax: hrMax,
+            && (ManualWorkoutRescore.looksUnderScored(currentKcal: row.energyKcal) || row.strain == nil
+                || ManualWorkoutRescore.isRecorded(maxHr: row.maxHr, kcal: row.energyKcal)) {
+            var samples: [HRSample] = []
+            for hrId in ids where samples.isEmpty {
+                samples = (try? await store.hrSamples(deviceId: hrId, from: row.startTs, to: row.endTs, limit: 40_000)) ?? []
+            }
+            let partial = !ManualWorkoutRescore.looksUnderScored(currentKcal: row.energyKcal) && row.strain != nil
+            guard let s = ManualWorkoutRescore.scored(windowSamples: samples, profile: up, hrMax: hrMax,
                                                       restingHR: restingHR,
                                                       effortMethod: effortMethod),
-                  ManualWorkoutRescore.improves(s, over: row.energyKcal, currentStrain: row.strain,
-                                                allowStrainOnlyFill: true)
+                  partial ? ManualWorkoutRescore.wasHalfCaptured(s, storedKcal: row.energyKcal)
+                          : ManualWorkoutRescore.improves(s, over: row.energyKcal, currentStrain: row.strain,
+                                                          allowStrainOnlyFill: true)
             else { continue }
             // Never lower a summed kcal: only take the recomputed kcal when it genuinely beats the stored
             // value; a strain-only fill (merged row) keeps the existing summed energyKcal.
@@ -3255,7 +3279,9 @@ final class IntelligenceEngine: ObservableObject {
                 strain: s.strain, distanceM: row.distanceM, zonesJSON: row.zonesJSON, notes: row.notes,
                 steps: row.steps))
         }
-        if !updated.isEmpty { _ = try? await store.upsertWorkouts(updated, deviceId: deviceId) }
+        if !updated.isEmpty { _ = try? await store.upsertWorkouts(updated, deviceId: id) }
+        }
+        if !repaired { UserDefaults.standard.set(true, forKey: repairKey) }
     }
 
     /// Pass 1 has no seeded skin baseline. Attach the deviation before scoring so the score,

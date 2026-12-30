@@ -115,8 +115,10 @@ struct StressView: View {
         let to = Int(Date().timeIntervalSince1970)
         let tz = TimeZone.current.secondsFromGMT(for: Date())
 
+        // Hours still asleep after 06:00 are not waking stress (see `StressDayCurve.sleepWindows`).
+        let sleep = await StressDayCurve.sleepWindows(repo: repo, from: from, to: to)
         guard let hr = await StressLoadCancellation.read({
-            await repo.hrSamples(from: from, to: to, limit: 200_000)
+            StressDayCurve.awake(await repo.hrSamples(from: from, to: to, limit: 200_000), sleep: sleep) { $0.ts }
         }) else { return }
         // Too few HR samples: empty the timeline AND clear the advanced readouts in lockstep. Without this
         // reset a later refresh that hits this path would leave the Advanced HRV card showing stale values
@@ -128,13 +130,14 @@ struct StressView: View {
             return
         }
         guard let rr = await StressLoadCancellation.read({
-            await repo.rrIntervals(from: from, to: to, limit: 200_000)
+            StressDayCurve.awake(await repo.rrIntervals(from: from, to: to, limit: 200_000), sleep: sleep) { $0.ts }
         }) else { return }
         // Wrist accelerometer for the motion gate: an ambulatory hour is EXERTION, not stress, so it
         // is masked rather than scored (DaytimeStress). Same store read as R-R; empty on hardware or
         // imports with no gravity, which is exactly the "no masking, prior behaviour" degradation.
         guard let gravity = await StressLoadCancellation.read({
-            await repo.gravitySamplesUnion(from: from, to: to, limit: 200_000)
+            StressDayCurve.awake(await repo.gravitySamplesUnion(from: from, to: to, limit: 200_000),
+                                 sleep: sleep) { $0.ts }
         }) else { return }
 
         // Score today's hours against the PERSONAL cross-day daytime baseline ONLY when the user has
@@ -208,7 +211,7 @@ struct StressView: View {
         let signature = StressInputs(days: repo.days, stored: storedSeries)
         guard signature != modelSignature else { return }
         modelSignature = signature
-        model = StressModel(days: repo.days, stored: storedSeries)
+        model = StressModel(days: repo.days, stored: storedSeries, todayKey: Repository.logicalDayKey(Date()))
     }
 
     // MARK: Loaded content
@@ -426,11 +429,9 @@ struct StressView: View {
     private func heroCard(_ model: StressModel) -> some View {
         NoopCard(tint: StressRamp.calm) {
             VStack(alignment: .leading, spacing: NoopMetrics.cardInnerSpacing) {
-                HStack {
-                    Text("Stress monitor").strandOverline()
-                    Spacer()
-                    StatePill("\(model.band.title)", tone: model.band.tone, showsDot: true)
-                }
+                // The band is stated once, beside the gauge and in the gauge's colour. A pill up here said it
+                // again in a different one.
+                Text("Stress monitor").strandOverline()
 
                 HStack(alignment: .center, spacing: NoopMetrics.space5) {
                     // The stress-level vessel: fills to score/3, tinted to the live band, the value
@@ -584,10 +585,12 @@ struct StressView: View {
         } else if let delta, abs(delta) >= 0.5 {
             let up = delta > 0
             let isStressful = (up == higherIsStress)
-            deltaText = String(localized: "\(up ? "+" : "−")\(Int(abs(delta).rounded())) vs base")
+            // The number alone: the section header already says "vs 30-day baseline", and the words were cut
+            // to "vs…" beside the value.
+            deltaText = "\(up ? "+" : "−")\(Int(abs(delta).rounded()))"
             deltaColor = isStressful ? StrandPalette.statusWarning : StrandPalette.statusPositive
         } else {
-            deltaText = String(localized: "at baseline")
+            deltaText = "±0"
             deltaColor = StrandPalette.textTertiary
         }
         return StatTile(
@@ -856,7 +859,9 @@ struct StressModel {
 
     /// Build from oldest→newest daily metrics plus any stored "stress" series.
     /// Returns nil only when there is no usable signal at all.
-    init?(days: [DailyMetric], stored: [(day: String, value: Double)]) {
+    ///
+    /// With `todayKey`, a night older than the carry limit is not offered as today's stress.
+    init?(days: [DailyMetric], stored: [(day: String, value: Double)], todayKey: String? = nil) {
         // Stored values keyed by day, clamped to 0–3.
         let storedByDay: [String: Double] = Dictionary(
             stored.map { ($0.day, min(max($0.value, 0), 3)) },
@@ -874,6 +879,7 @@ struct StressModel {
         }) ?? days.indices.last
         else { return nil }   // no days at all
         let today = days[idx]
+        if let todayKey, TodayView.isCarryStale(priorDayKey: today.day, todayKey: todayKey) { return nil }
 
         // Baseline window: up to 30 days ending the day BEFORE the scored day, so it's measured
         // against its own recent past rather than itself.
@@ -1023,76 +1029,83 @@ enum StressMath {
 
 // MARK: - Daytime autonomic-load line (README screen-9)
 //
-// The day's intraday stress proxy drawn as a smooth LINE across the waking hours, filled
-// under the curve and stroked with the SAME 3-stop blue→green→amber WHOOP ramp as
-// the gauge. Only scored hours contribute points (no-data hours are skipped, never a
-// guessed value); the smooth line connects the ones we have. The y-axis is the 0–3 scale
-// and a faint dashed mid-line marks the 1.5 baseline.
+// The day's intraday stress proxy as ONE smooth line across the waking hours, stroked with the same
+// blue→green→amber ramp as the gauge. Solid where an hour has a score; faded where it has none (moving, or
+// no reading), joining the scores on either side. Dropping to zero there would read as calm. The y-axis is
+// the 0–3 scale and a faint dashed line marks 1.5. Placement comes from `StressTrace`, shared with the widget.
 
 struct DaytimeLoadLine: View {
     let hours: [DaytimeStress.HourPoint]
 
     private let chartHeight: CGFloat = 78
 
+    private var series: [StressPoint] {
+        hours.map { StressPoint(ts: Int64($0.startTs), level: $0.level, moving: $0.maskedForActivity) }
+    }
+
     var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            chart
+            if hours.contains(where: { $0.level == nil }) {
+                (hours.contains(where: \.maskedForActivity) ? Text("Faded: no score. Bars: moving.") : Text("Faded: no score."))
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var chart: some View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
-            // y maps a 0–3 level into the chart (0 at bottom), for the baseline rule below. The x
-            // placement moved into `scoredRuns`, which needs it per point anyway.
-            // (a closure, not a `func` — a `@ViewBuilder` closure can't contain declarations)
-            let y: (Double) -> CGFloat = { level in h - h * CGFloat(min(max(level / 3.0, 0), 1)) }
-
-            // Contiguous runs of scored hours. Built in a method, not here: this is a
-            // `@ViewBuilder` closure and cannot hold statements.
-            let runs = scoredRuns(width: w, height: h)
+            let series = series
+            let whole = StressTrace.segments(StressTrace.bridged(series), width: w, height: h)
+            // The ramp runs DOWN the chart: y maps the 0-3 level, so vertical position is the colour.
+            // `StressRamp.stops` runs calm-first, so it is reversed here.
+            let levelRamp = LinearGradient(
+                gradient: Gradient(colors: Array(StressRamp.stops.map(\.color).reversed())),
+                startPoint: .top, endPoint: .bottom
+            )
+            let stroke = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
 
             ZStack {
                 // Baseline (1.5 of 3) reference line.
                 Path { p in
-                    let yb = y(1.5)
-                    p.move(to: CGPoint(x: 0, y: yb))
-                    p.addLine(to: CGPoint(x: w, y: yb))
+                    p.move(to: CGPoint(x: 0, y: h / 2))
+                    p.addLine(to: CGPoint(x: w, y: h / 2))
                 }
                 .stroke(StrandPalette.hairline, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
-                // The ramp runs DOWN the chart, not across the day.
-                //
-                // It used to be `.leading` to `.trailing`, which painted the stress band colours along
-                // the x-axis: a calm 9pm hour rendered amber and a tense 7am one blue, so the colour
-                // said nothing about the score while looking exactly as though it did. Because y maps
-                // the 0-3 level onto the chart, a vertical ramp makes vertical position the level, which
-                // is what the Kotlin twin does and what the legend claims. Amber at the top, blue at the
-                // bottom: `StressRamp.gradient` runs calm-first, so it is reversed here.
-                let levelRamp = LinearGradient(
-                    gradient: Gradient(colors: Array(StressRamp.stops.map(\.color).reversed())),
-                    startPoint: .top, endPoint: .bottom
-                )
-                ForEach(Array(runs.enumerated()), id: \.offset) { _, seg in
-                    if seg.count >= 2 {
-                        // Closed PER RUN, so the wash cannot spread under an hour that was never scored
-                        // and undo the gap the broken line just drew.
-                        areaPath(seg, width: w, height: h)
-                            .fill(
-                                LinearGradient(
-                                    gradient: Gradient(colors: [
-                                        StressRamp.calm.opacity(0.22),
-                                        StressRamp.calm.opacity(0.02),
-                                    ]),
-                                    startPoint: .top, endPoint: .bottom
-                                )
+                ForEach(Array(StressTrace.movingSpans(series, width: w).enumerated()), id: \.offset) { _, span in
+                    Capsule()
+                        .fill(StrandPalette.effortColor.opacity(0.55))
+                        .frame(width: max(4, span.upperBound - span.lowerBound - 4), height: 4)
+                        .position(x: (span.lowerBound + span.upperBound) / 2, y: h - 2)
+                }
+
+                ForEach(Array(whole.enumerated()), id: \.offset) { _, seg in
+                    areaPath(seg, height: h)
+                        .fill(
+                            LinearGradient(
+                                gradient: Gradient(colors: [
+                                    StressRamp.calm.opacity(0.22),
+                                    StressRamp.calm.opacity(0.02),
+                                ]),
+                                startPoint: .top, endPoint: .bottom
                             )
-                        linePath(seg)
-                            .stroke(levelRamp,
-                                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                        )
+                    linePath(seg).stroke(levelRamp.opacity(0.5), style: stroke)
+                }
+                ForEach(Array(StressTrace.segments(series, width: w, height: h).enumerated()), id: \.offset) { _, seg in
+                    if seg.count >= 2 {
+                        linePath(seg).stroke(levelRamp, style: stroke)
                     } else if let only = seg.first {
-                        // A run of one scored hour: a dot rather than a line. Coloured by the level it
-                        // actually carries — it used to be hardcoded to the mid colour, so a lone HIGH
-                        // hour drew as an ordinary one.
+                        // One scored hour on its own: a dot in the colour of its level.
                         Circle()
-                            .fill(StressRamp.color(level(at: only.1, height: h)))
+                            .fill(StressRamp.color(level(at: only.y, height: h)))
                             .frame(width: 6, height: 6)
-                            .position(x: only.0, y: only.1)
+                            .position(x: only.x, y: only.y)
                     }
                 }
             }
@@ -1103,29 +1116,6 @@ struct DaytimeLoadLine: View {
         .accessibilityLabel(accessibilitySummary)
     }
 
-    /// CONTIGUOUS RUNS of scored hours, in chart coordinates.
-    ///
-    /// The old path `compactMap`-ed the unscored hours away and stroked a smooth curve through whatever
-    /// was left, which draws a reading straight across an hour that has none — the one thing the caption
-    /// promises it will not do. Splitting into runs lets each be stroked and filled separately, so a
-    /// hole in the day stays a hole. The Kotlin twin has always broken the line here.
-    private func scoredRuns(width w: CGFloat, height h: CGFloat) -> [[(CGFloat, CGFloat)]] {
-        let n = max(hours.count, 1)
-        var out: [[(CGFloat, CGFloat)]] = []
-        var run: [(CGFloat, CGFloat)] = []
-        for (i, p) in hours.enumerated() {
-            guard let level = p.level else {
-                if !run.isEmpty { out.append(run); run = [] }
-                continue
-            }
-            let px = n <= 1 ? w / 2 : w * CGFloat(i) / CGFloat(n - 1)
-            let py = h - h * CGFloat(min(max(level / 3.0, 0), 1))
-            run.append((px, py))
-        }
-        if !run.isEmpty { out.append(run) }
-        return out
-    }
-
     /// The 0-3 level a chart y-position represents: the inverse of the `y` mapping above, so a lone
     /// point can be coloured by what it actually reads rather than by a fixed guess.
     private func level(at yPos: CGFloat, height: CGFloat) -> Double {
@@ -1133,29 +1123,28 @@ struct DaytimeLoadLine: View {
         return Double((height - yPos) / height) * 3.0
     }
 
-    /// A smooth (Catmull-Rom-ish) stroke through the scored points.
-    private func linePath(_ pts: [(CGFloat, CGFloat)]) -> Path {
+    /// A smooth stroke through the points. Each piece depends only on its own two ends, so a solid run lies
+    /// exactly on the faded line under it.
+    private func linePath(_ pts: [StressTrace.Pt]) -> Path {
         var path = Path()
         guard let first = pts.first else { return path }
-        path.move(to: CGPoint(x: first.0, y: first.1))
-        for i in 1..<pts.count {
-            let prev = pts[i - 1]
-            let cur = pts[i]
-            let midX = (prev.0 + cur.0) / 2
+        path.move(to: CGPoint(x: first.x, y: first.y))
+        for (prev, cur) in zip(pts, pts.dropFirst()) {
+            let midX = (prev.x + cur.x) / 2
             path.addCurve(
-                to: CGPoint(x: cur.0, y: cur.1),
-                control1: CGPoint(x: midX, y: prev.1),
-                control2: CGPoint(x: midX, y: cur.1)
+                to: CGPoint(x: cur.x, y: cur.y),
+                control1: CGPoint(x: midX, y: prev.y),
+                control2: CGPoint(x: midX, y: cur.y)
             )
         }
         return path
     }
 
-    private func areaPath(_ pts: [(CGFloat, CGFloat)], width: CGFloat, height: CGFloat) -> Path {
+    private func areaPath(_ pts: [StressTrace.Pt], height: CGFloat) -> Path {
         var path = linePath(pts)
         if let last = pts.last, let first = pts.first {
-            path.addLine(to: CGPoint(x: last.0, y: height))
-            path.addLine(to: CGPoint(x: first.0, y: height))
+            path.addLine(to: CGPoint(x: last.x, y: height))
+            path.addLine(to: CGPoint(x: first.x, y: height))
             path.closeSubpath()
         }
         return path
@@ -1345,9 +1334,9 @@ private struct StressPreviewHarness: View {
                     StatTile(label: "Stress", value: StressTrace.formatLevel(score),
                              caption: "of 3 · \(band.title)", accent: StressRamp.color(score))
                     StatTile(label: "Resting HR", value: "54 bpm", accent: StrandPalette.metricRose,
-                             delta: "+3 vs base", deltaColor: StrandPalette.statusWarning)
+                             delta: "+3", deltaColor: StrandPalette.statusWarning)
                     StatTile(label: "HRV", value: "48 ms", accent: StrandPalette.metricPurple,
-                             delta: "−8 vs base", deltaColor: StrandPalette.statusWarning)
+                             delta: "−8", deltaColor: StrandPalette.statusWarning)
                     StatTile(label: "Calm time", value: "58%", caption: "low-stress days · 30d",
                              accent: StressRamp.calm)
                 }

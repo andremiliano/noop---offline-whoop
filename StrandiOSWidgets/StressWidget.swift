@@ -29,6 +29,7 @@ struct StressProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<StressEntry>) -> Void) {
+        WidgetStyle.apply()
         let entry = StressEntry(date: Date(), snap: WidgetSnapshot.load())
         // Half an hour, where the heart-rate widget takes fifteen minutes. This curve gains at most one
         // point an hour, so a tighter net would spend budget on entries identical to the one before it.
@@ -120,6 +121,7 @@ private struct StressMovingMarksShape: Shape {
 }
 
 struct StressWidgetView: View {
+    @Environment(\.widgetFamily) private var family
     let entry: StressEntry
     private let scaleWidth: CGFloat = 14
     private let scaleGap: CGFloat = 6
@@ -146,7 +148,27 @@ struct StressWidgetView: View {
         LinearGradient(colors: [tense, steady, calm], startPoint: .top, endPoint: .bottom)
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if family == .systemSmall { small } else { medium }
+    }
+
+    /// The newest score, the day's curve and its peak; the axes need the wider card.
+    private var small: some View {
+        SmallCard(symbol: "waveform.path", title: String(localized: "Stress"), tint: steady,
+                  hero: latest.map { StressTrace.formatLevel($0) }, unit: String(localized: "of 3"),
+                  support: stats.flatMap { s in s.peak.level.map { level in
+                      let at = Date(timeIntervalSince1970: TimeInterval(s.peak.ts)).formatted(date: .omitted, time: .shortened)
+                      return String(localized: "Peak") + " " + StressTrace.formatLevel(level) + " · " + at
+                  } }) {
+            if stats != nil {
+                StressCurveChart(series: series, ramp: rampGradient, fillTint: steady, dotTint: tense).widgetAccentable()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var medium: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Stress")
                 .font(.system(size: 13, weight: .medium))
@@ -265,11 +287,15 @@ private struct StressCurveChart: View {
     var body: some View {
         VStack(spacing: 2) {
             ZStack {
-                StressCurveShape(series: series, filled: true)
+                // One line for the whole day: faded where an hour has no score, solid where it has.
+                let whole = StressTrace.bridged(series)
+                StressCurveShape(series: whole, filled: true)
                     .fill(LinearGradient(
                         colors: [fillTint.opacity(0.3), fillTint.opacity(0)],
                         startPoint: .top, endPoint: .bottom,
                     ))
+                StressCurveShape(series: whole, filled: false)
+                    .stroke(ramp.opacity(0.4), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 StressCurveShape(series: series, filled: false)
                     .stroke(ramp, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 StressHighDotsShape(series: series)
@@ -322,6 +348,6 @@ struct StressWidget: Widget {
         }
         .configurationDisplayName("Stress")
         .description("Today's stress as an hour-by-hour curve.")
-        .supportedFamilies([.systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

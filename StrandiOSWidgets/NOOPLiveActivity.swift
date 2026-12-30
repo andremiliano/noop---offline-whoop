@@ -13,14 +13,21 @@ struct NOOPLiveActivity: Widget {
         context.isStale ? nil : context.state.bpm
     }
 
+    /// The zone for the shown bpm, or nil once stale / without one.
+    static func shownZone(_ context: ActivityViewContext<NOOPActivityAttributes>) -> Int? {
+        context.isStale ? nil : context.state.zone
+    }
+
+    /// The heart's colour: its zone's, else the neutral heart red.
+    static func heartTint(_ context: ActivityViewContext<NOOPActivityAttributes>) -> Color {
+        shownZone(context).map(StrandPalette.hrZoneColor) ?? StrandPalette.statusCritical
+    }
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NOOPActivityAttributes.self) { context in
             // Lock Screen / banner presentation.
             HStack(spacing: 14) {
-                Image(systemName: "waveform.path.ecg")
-                    .font(.title2)
-                    .foregroundStyle(StrandPalette.statusCritical)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     if let sport = context.state.workoutSport, let start = context.state.workoutStart {
                         // A workout started in the app: its name and a clock that counts up on its own.
                         workoutLine(sport: sport, start: start, paused: context.state.workoutPaused)
@@ -28,19 +35,36 @@ struct NOOPLiveActivity: Widget {
                         Text(context.attributes.title)
                             .font(.caption).foregroundStyle(StrandPalette.textSecondary)
                     }
-                    Text("\(Self.shownBpm(context).map(String.init) ?? "–") bpm")
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .foregroundStyle(StrandPalette.textPrimary)
+                    timerLine(context.state)
+                    // The live number in its zone's colour, the zone named beside it (the Health card's look).
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "heart.fill")
+                            .font(.headline)
+                            .foregroundStyle(Self.heartTint(context))
+                        Text(Self.shownBpm(context).map(String.init) ?? "–")
+                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Self.shownZone(context).map(StrandPalette.hrZoneColor)
+                                             ?? StrandPalette.textPrimary)
+                        Text("bpm").font(.caption).foregroundStyle(StrandPalette.textSecondary)
+                        if let z = Self.shownZone(context) {
+                            Text("Zone \(z)")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(Capsule().fill(StrandPalette.hrZoneColor(z).opacity(0.22)))
+                                .foregroundStyle(StrandPalette.hrZoneColor(z))
+                        }
+                    }
                 }
                 Spacer()
                 // Charge + Effort (#446) on the banner, mirroring the Dynamic Island expanded stats.
                 HStack(spacing: 12) {
                     if let r = context.state.recovery {
-                        bannerStat(label: "Charge", value: "\(r)%")
+                        bannerStat(label: String(localized: "Charge"), value: "\(r)%", tint: StrandPalette.recoveryColor(Double(r)))
                     }
                     // In a workout the Effort shown is the session's own; the day's otherwise.
                     if let e = context.state.workoutEffort ?? context.state.effort {
-                        bannerStat(label: "Effort", value: "\(e)")
+                        bannerStat(label: String(localized: "Effort"), value: context.state.effortText ?? "\(e)", tint: StrandPalette.effortColor)
                     }
                 }
             }
@@ -50,32 +74,46 @@ struct NOOPLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("\(Self.shownBpm(context).map(String.init) ?? "–")", systemImage: "heart.fill")
-                        .foregroundStyle(StrandPalette.statusCritical)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Label("\(Self.shownBpm(context).map(String.init) ?? "–")", systemImage: "heart.fill")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(Self.heartTint(context))
+                        if let z = Self.shownZone(context) {
+                            Text("Zone \(z)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     // Charge + Effort (#446) — one more stat alongside the leading live HR.
                     HStack(spacing: 10) {
                         if let r = context.state.recovery {
-                            statColumn(label: "Charge", value: "\(r)%")
+                            statColumn(label: String(localized: "Charge"), value: "\(r)%")
                         }
                         if let e = context.state.workoutEffort ?? context.state.effort {
-                            statColumn(label: "Effort", value: "\(e)")
+                            statColumn(label: String(localized: "Effort"), value: context.state.effortText ?? "\(e)")
                         }
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if let sport = context.state.workoutSport, let start = context.state.workoutStart {
+                    if context.state.timerTitle != nil {
+                        timerLine(context.state)
+                    } else if let sport = context.state.workoutSport, let start = context.state.workoutStart {
                         workoutLine(sport: sport, start: start, paused: context.state.workoutPaused)
                     } else {
                         Text(context.attributes.title).font(.caption).foregroundStyle(.secondary)
                     }
                 }
             } compactLeading: {
-                Image(systemName: "heart.fill").foregroundStyle(StrandPalette.statusCritical)
+                Image(systemName: "heart.fill").foregroundStyle(Self.heartTint(context))
             } compactTrailing: {
-                // In a workout the compact island counts its time; the heart rate is on the expanded view.
-                if let start = context.state.workoutStart, !context.state.workoutPaused {
+                // A running training clock counts down its section; else the workout counts up; else the bpm.
+                if let ends = context.state.timerEnds, ends > .now {
+                    Text(timerInterval: Date.now...ends, countsDown: true)
+                        .monospacedDigit()
+                        .foregroundStyle(context.state.timerRest == true ? StrandPalette.textSecondary
+                                                                          : StrandPalette.effortColor)
+                        .frame(maxWidth: 52)
+                } else if let start = context.state.workoutStart, !context.state.workoutPaused {
                     Text(start, style: .timer)
                         .monospacedDigit()
                         .frame(maxWidth: 52)
@@ -83,7 +121,33 @@ struct NOOPLiveActivity: Widget {
                     Text("\(Self.shownBpm(context).map(String.init) ?? "–")")
                 }
             } minimal: {
-                Image(systemName: "heart.fill").foregroundStyle(StrandPalette.statusCritical)
+                Image(systemName: "heart.fill").foregroundStyle(Self.heartTint(context))
+            }
+        }
+    }
+}
+
+/// The training clock's section: its name with the time left (counting down by itself, or frozen while
+/// paused), and the section after it. Nothing when no clock runs.
+@ViewBuilder
+private func timerLine(_ state: NOOPActivityAttributes.ContentState) -> some View {
+    if let title = state.timerTitle {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: state.timerRest == true ? "pause.circle" : "timer").font(.caption)
+                Text(verbatim: title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if let ends = state.timerEnds, ends > .now {
+                    Text(timerInterval: Date.now...ends, countsDown: true)
+                        .font(.subheadline.monospacedDigit())
+                } else if let left = state.timerPausedLeft {
+                    Text(Duration.seconds(left).formatted(.time(pattern: .minuteSecond)))
+                        .font(.subheadline.monospacedDigit())
+                    Image(systemName: "pause.fill").font(.caption2)
+                }
+            }
+            .foregroundStyle(state.timerRest == true ? StrandPalette.textSecondary : StrandPalette.effortColor)
+            if let next = state.timerNext {
+                Text("Next: \(next)").font(.caption2).foregroundStyle(StrandPalette.textTertiary).lineLimit(1)
             }
         }
     }
@@ -114,10 +178,10 @@ private func workoutLine(sport: String, start: Date, paused: Bool) -> some View 
 /// read as "the number doesn't line up with its label". `fixedSize` stops either line truncating so the
 /// pairing is never clipped at narrow widths.
 @ViewBuilder
-private func bannerStat(label: String, value: String) -> some View {
+private func bannerStat(label: String, value: String, tint: Color = StrandPalette.textPrimary) -> some View {
     VStack(alignment: .center, spacing: 2) {
         Text(label).font(.caption2).foregroundStyle(StrandPalette.textSecondary)
-        Text(value).font(.headline).foregroundStyle(StrandPalette.textPrimary)
+        Text(value).font(.headline).foregroundStyle(tint)
     }
     .multilineTextAlignment(.center)
     .fixedSize()

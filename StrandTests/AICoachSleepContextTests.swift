@@ -38,6 +38,42 @@ final class AICoachSleepContextTests: XCTestCase {
         XCTAssertTrue(line.contains("eff —"), line)
     }
 
+    /// Breathing rate and skin temperature are what move first when someone is ill; the coach saw neither.
+    func testIllnessVitalsReachTheContextLine() {
+        func line(_ skin: Double?) -> String {
+            engine().dayLine(DailyMetric(day: "2026-06-01", totalSleepMin: 450, efficiency: nil, deepMin: nil,
+                                         remMin: nil, lightMin: nil, disturbances: nil, restingHr: 52, avgHrv: 65,
+                                         recovery: 67, strain: 12.3, exerciseCount: nil,
+                                         skinTempDevC: skin, respRateBpm: 15.24))
+        }
+        XCTAssertTrue(line(0.62).contains("breaths 15.2, skin +0.6"), line(0.62))
+        XCTAssertTrue(line(33.4).hasSuffix("skin —"), "an imported absolute temperature is not a deviation")
+        XCTAssertTrue(line(nil).hasSuffix("skin —"))
+    }
+
+    private func marker(_ key: String, _ day: String, _ value: Double, unit: String = "ng/mL") -> LabMarkerRow {
+        LabMarkerRow(id: key + day, deviceId: "d", markerKey: key, category: "bloodPanel", day: day,
+                     takenAt: 0, value: value, valueText: nil, unit: unit, source: "lab-csv", note: nil, referenceText: nil)
+    }
+
+    /// Each lab result is dated, so an old one is not offered as the reason for how today feels.
+    func testLabResultsCarryTheirDateAndAge() {
+        let lines = AICoachEngine.labBookLines([marker("ferritin", "2026-08-01", 100), marker("ldl", "2026-12-22", 3.0)],
+                                               todayKey: "2026-12-25")
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertTrue(lines[1].hasPrefix("  Taken 2026-12-22, 3 days ago: "), lines[1])
+        XCTAssertTrue(lines[2].hasPrefix("  Taken 2026-08-01, 146 days ago: Ferritin 100 ng/mL"), lines[2])
+        XCTAssertEqual(AICoachEngine.labBookLines([], todayKey: "2026-12-25"), [])
+    }
+
+    /// The same results give the same text whatever order they are read in, and none is dropped silently.
+    func testLabResultsAreStableAndSayWhenCut() {
+        let rows = (0..<45).map { marker("custom_\(String(format: "%02d", $0))", "2026-08-01", Double($0)) }
+        let a = AICoachEngine.labBookLines(rows, todayKey: "2026-12-25")
+        XCTAssertEqual(a, AICoachEngine.labBookLines(rows.reversed(), todayKey: "2026-12-25"))
+        XCTAssertEqual(a.last, "  (5 older results not listed)")
+    }
+
     /// Efficiency arrives as a PERCENTAGE on some import paths, which `SleepView` and `StagesCard`
     /// each guard against inline. Without the same guard a bare `* 100` sends "eff 9400%".
     func testEfficiencyStoredAsPercentageIsNotMultipliedAgain() {

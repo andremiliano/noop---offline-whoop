@@ -72,13 +72,13 @@ enum ActivityConsistency {
     /// Effort is not counted.
     static func targetDays(_ days: [DailyMetric], before beforeKey: String, window: Int = 30) -> TargetDays {
         var out = TargetDays()
-        let scored = days
+        let ordered = days.sorted { $0.day < $1.day }
+        let scored = ordered
             .filter { $0.day < beforeKey && $0.recovery != nil && $0.strain != nil }
-            .sorted { $0.day < $1.day }
             .suffix(window)
         for d in scored {
             // Judged on the 0–21 axis the band is defined on; the scale only changes how it is shown.
-            let band = EffortTarget.band(charge: d.recovery, scale: .whoop)
+            let band = EffortTarget.band(charge: d.recovery, scale: .whoop, day: d.day, days: ordered)
             let effort = d.strain.map { UnitFormatter.effortValue($0, scale: .whoop) }
             switch EffortTarget.standing(effort: effort, band: band) {
             case .below: out.below += 1

@@ -588,4 +588,70 @@ final class WorkoutSourceTests: XCTestCase {
         XCTAssertEqual(newEnd.timeIntervalSince(newStart), end.timeIntervalSince(start))
     }
 
+
+    /// A NOOP session another app wrote back into Health returns renamed ("Treadmill run" as "Running",
+    /// "Strength" as "Workout"); it is the same session and must show once.
+    func testHealthEchoUnderAnotherSportNameCollapses() {
+        let run = richRow(start: 1_700_000_000, end: 1_700_001_200, sport: "Treadmill run", source: "manual")
+        let echo = thinImport(start: 1_700_000_000, end: 1_700_001_100, sport: "Running", source: "apple-health")
+        let lift = richRow(start: 1_700_001_210, end: 1_700_002_110, sport: "Strength", source: "manual")
+        let liftEcho = thinImport(start: 1_700_001_210, end: 1_700_002_090, sport: "Workout", source: "apple-health")
+        let kept = WorkoutSource.dedupCrossSource([run, echo, lift, liftEcho])
+        XCTAssertEqual(kept.map(\.sport), ["Treadmill run", "Strength"])
+        XCTAssertEqual(WorkoutSource.dedupCrossSource([echo, run]).map(\.sport), ["Treadmill run"])
+    }
+
+    /// Overlapping but started more than a minute apart: two sessions, not an echo.
+    func testOverlappingHealthWorkoutStartedLaterStaysSeparate() {
+        let run = richRow(start: 1_000, end: 4_600, sport: "Treadmill run", source: "manual")
+        let other = thinImport(start: 1_200, end: 4_500, sport: "Running", source: "apple-health")
+        XCTAssertEqual(WorkoutSource.dedupCrossSource([run, other]).count, 2)
+    }
+
+    /// The indexed collapse must match the plain walk (same sport first, then a Health echo, each the earliest
+    /// kept match) over many randomised inputs. Twin of Android dedupCrossSource_bucketedMatchesNaiveOverRandomInputs.
+    func testIndexedCollapseMatchesPlainWalk() {
+        let sports = ["Running", "running", "Cycling", "yoga", "Treadmill run", "Workout", "Strength", "detected"]
+        let sources = ["apple-health", "whoop", "my-whoop", "manual", "my-whoop-noop", "lifting", "activity-file"]
+        var seed: UInt64 = 20_261_117
+        func next(_ n: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        func plain(_ rows: [WorkoutRow]) -> [WorkoutRow] {
+            var kept: [WorkoutRow] = []
+            for row in WorkoutSource.dropDetectedShadows(rows) {
+                if let i = kept.indices.first(where: { WorkoutSource.sameActivity(kept[$0], row) })
+                    ?? kept.indices.first(where: { WorkoutSource.isHealthEcho(kept[$0], row) }) {
+                    kept[i] = WorkoutSource.preferred(kept[i], row)
+                } else {
+                    kept.append(row)
+                }
+            }
+            return kept
+        }
+        for _ in 0..<2000 {
+            let rows: [WorkoutRow] = (0..<next(14)).map { _ in
+                let start = 1_000 + next(20) * 45          // clustered: echoes and overlaps both happen
+                let dur = 300 + next(12) * 300
+                return WorkoutRow(startTs: start, endTs: start + dur, sport: sports[next(sports.count)],
+                                  source: sources[next(sources.count)], durationS: Double(dur),
+                                  energyKcal: next(2) == 0 ? Double(next(800)) : nil,
+                                  avgHr: next(2) == 0 ? 90 + next(80) : nil, maxHr: nil,
+                                  strain: next(2) == 0 ? Double(next(21)) : nil,
+                                  distanceM: next(2) == 0 ? Double(next(15_000)) : nil,
+                                  zonesJSON: nil, notes: nil, steps: nil)
+            }
+            XCTAssertEqual(WorkoutSource.dedupCrossSource(rows), plain(rows), "diverged for \(rows)")
+        }
+    }
+
+    /// Two apps wrote the same session to Apple Health under different names: one session. Two that start apart stay two.
+    func testTwoHealthRowsWithOneStartAreOneSession() {
+        let a = thinImport(start: 1_700_000_000, end: 1_700_003_000, sport: "Running", source: "apple-health")
+        let b = thinImport(start: 1_700_000_020, end: 1_700_002_990, sport: "Workout", source: "apple-health")
+        let c = thinImport(start: 1_700_000_600, end: 1_700_003_000, sport: "Yoga", source: "apple-health")
+        XCTAssertEqual(WorkoutSource.dedupCrossSource([a, b]).count, 1)
+        XCTAssertEqual(WorkoutSource.dedupCrossSource([a, c]).count, 2)
+    }
 }

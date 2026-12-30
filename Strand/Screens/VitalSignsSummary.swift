@@ -363,6 +363,7 @@ enum BodyVitalSigns {
                           ? String(localized: "Raw counts only — needs an import")
                           : String(localized: "No SpO₂ import or Health value"))),
                 sparkline: spo2IsCandidate ? trail(spo2CandidatePoints) : trail(spo2Points),
+                caveat: spo2IsCandidate ? String(localized: "strap estimate (unverified)") : nil,
                 normalRange: Self.normalRange(history: [], populationRange: 95...100, cfg: nil),
                 series: (spo2IsCandidate ? spo2CandidatePoints : spo2Points).map { ($0.day, $0.value) }
             ),
@@ -528,7 +529,7 @@ enum BodyVitalSigns {
 
     static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
+        f.locale = .autoupdatingCurrent
         f.dateFormat = "d MMM"
         return f
     }()

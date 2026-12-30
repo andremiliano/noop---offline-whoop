@@ -21,7 +21,7 @@ settings:
     # iOS build number (CFBundleVersion). GLOBAL so the iOS app AND its widget extension inherit the
     # SAME value — they must match or iOS warns "extension version must match parent app" (#416).
     # macOS sets its own CFBundleVersion on the Strand target and is unaffected by this.
-    CURRENT_PROJECT_VERSION: "439"
+    CURRENT_PROJECT_VERSION: "449"
     SWIFT_VERSION: "5.0"
     # Emit localizable strings so Xcode auto-extracts every LocalizedStringKey into the
     # String Catalog on build (the English (US) base entries).
@@ -247,6 +247,9 @@ targets:
         # hard-coded in Swift; stays in sync with the application-groups entitlement (both $(APP_GROUP_ID)).
         AppGroupIdentifier: "$(APP_GROUP_ID)"
         LSApplicationCategoryType: public.app-category.healthcare-fitness
+        # Only HTTPS and the system's own encryption, which are exempt: answers TestFlight's export
+        # compliance question once here instead of on every uploaded build.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         # Alternate app icons (v3 "Titanium & Gold"). The primary icon stays the asset-catalog
         # AppIcon (machined titanium); the alternate "AppIcon-Navy" (blued titanium) is declared
@@ -260,6 +263,8 @@ targets:
               UIPrerenderedIcon: false
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
+        # Scan in a live workout: a photo of the whiteboard, read on the device and never stored or sent.
+        NSCameraUsageDescription: "NOOP reads a photo of a written workout into the timer, on this device. The photo is not kept."
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:

@@ -127,6 +127,8 @@ enum GlanceDuration {
         f.allowedUnits = minutes >= 60 ? [.hour, .minute] : [.minute]
         f.unitsStyle = .abbreviated
         f.zeroFormattingBehavior = .dropLeading
-        return f.string(from: max(0, minutes) * 60) ?? "—"
+        // Whole minutes ROUNDED first: the formatter alone drops the leftover seconds, so 406.6 min read
+        // "6h 46m" here while the Sleep tab, which rounds, said "6h 47m" for the same night.
+        return f.string(from: max(0, minutes.rounded()) * 60) ?? "—"
     }
 }

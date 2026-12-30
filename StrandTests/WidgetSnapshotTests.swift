@@ -108,4 +108,45 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertTrue(WidgetSnapshot.liveUpdateRequiresFullBuild(
             previous: nil, now: nextDay, calendar: calendar))
     }
+
+    /// Yesterday's totals must not sit under a "today" label, nor an old night under "last night".
+    func testValuesFromAnotherDayAreNotShown() {
+        let saved = Date(timeIntervalSince1970: 1_700_000_000)
+        var s = renderedSnapshot(updated: saved)
+        s.steps = 9_000
+        s.lastNightAsleepMin = 420
+        s.lastNightWake = saved.addingTimeInterval(-3_600)
+        let soon = s.asShown(at: saved.addingTimeInterval(1))
+        XCTAssertEqual(soon.steps, 9_000)
+        XCTAssertEqual(soon.effort, 38)
+        XCTAssertEqual(soon.lastNightAsleepMin, 420)
+        let later = s.asShown(at: saved.addingTimeInterval(86_400))
+        XCTAssertNil(later.steps)
+        XCTAssertNil(later.effort)
+        XCTAssertNil(later.effortDisplay)
+        XCTAssertNil(later.lastNightAsleepMin)
+        XCTAssertEqual(later.recovery, 72)
+    }
+
+    /// The small widgets' own fields each earn a reload, and a snapshot saved before they existed still loads.
+    func testSmallWidgetFieldsReloadAndOlderSnapshotsDecode() throws {
+        let previous = renderedSnapshot()
+        var typical = previous, hrv = previous, rhr = previous, workout = previous
+        typical.stepsTypical = 9_000
+        hrv.hrvNormal = 60
+        rhr.restingHrNormal = 50
+        workout.lastWorkout = .init(sport: "Running", start: previous.updated, minutes: 40)
+        for next in [typical, hrv, rhr, workout] {
+            XCTAssertTrue(WidgetSnapshot.renderedContentChanged(from: previous, to: next))
+        }
+        var renamed = workout
+        renamed.lastWorkout?.sport = "Hyrox"
+        XCTAssertTrue(WidgetSnapshot.renderedContentChanged(from: workout, to: renamed))
+
+        let old = #"{"bonded":true,"updated":0,"steps":1200}"#
+        let decoded = try JSONDecoder().decode(WidgetSnapshot.self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.steps, 1_200)
+        XCTAssertNil(decoded.lastWorkout)
+        XCTAssertNil(decoded.stepsTypical)
+    }
 }

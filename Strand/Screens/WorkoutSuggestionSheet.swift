@@ -1,9 +1,8 @@
 import SwiftUI
 import StrandDesign
 
-/// The "looks like a workout" suggestion on a sheet of its own, raised by a tap on its notification. It sits above
-/// whatever screen the app was on, so there is always something on screen to answer: the suggestion, or why there
-/// is none.
+/// The workout NOOP just added, on a sheet of its own, raised by a tap on its notification. It sits above whatever
+/// screen the app was on, so the tap never depends on where Today was.
 struct WorkoutSuggestionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var repo: Repository
@@ -16,7 +15,7 @@ struct WorkoutSuggestionSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(StrandPalette.surfaceBase.ignoresSafeArea())
-            .navigationTitle(Text("Workout suggestion"))
+            .navigationTitle(Text("New workout"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

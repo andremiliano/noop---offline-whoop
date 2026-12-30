@@ -83,7 +83,7 @@ struct AppleWatchAboutView: View {
                     detail: String(localized: "Steps, active energy and logged workouts feed Effort. Dense and reliable.")),
         WatchMetric(icon: "lungs.fill", metric: String(localized: "Fitness Age"),
                     confidence: .great,
-                    detail: String(localized: "Built from Apple's cardio-fitness VO₂ max estimate, the same number the Fitness app shows.")),
+                    detail: String(localized: "Built from resting heart rate and how active your week was, compared with others your age.")),
         WatchMetric(icon: "flame.fill", metric: String(localized: "Effort"),
                     confidence: .good,
                     detail: String(localized: "Heart rate plus active energy give a solid daily cardiovascular load. An on-watch workout sharpens it further.")),

@@ -65,13 +65,12 @@ private struct HealthSectionsStack: View {
             // so the ~1Hz HR stream re-renders only this subtree — the static
             // vitals grid below does not re-render on each HR tick.
             HeartRateSection()
-            // Fitness Age (weekly, computed by IntelligenceEngine and read back from the
-            // "fitness_age" metricSeries). Its own view depending only on `repo`/`profile`,
-            // so the live HR stream never re-renders it.
-            FitnessAgeSection()
-            // Vitality / Body Age (weekly, computed by IntelligenceEngine from the mortality-
-            // hazard model). Its own view depending only on repo/profile.
+            // Body Age (weekly, computed by IntelligenceEngine from the mortality-hazard model): the one
+            // headline age on this page. Its own view depending only on repo/profile.
             VitalitySection()
+            // Cardio fitness (weekly VO₂max, with Fitness Age as its supporting line). Its own view
+            // depending only on `repo`/`profile`, so the live HR stream never re-renders it.
+            FitnessAgeSection()
             // Screen-5 recovery detail: the CONTRIBUTORS to today's recovery as
             // labelled progress bars (HRV / Resting HR / Sleep / Respiratory), each
             // scored against the on-device baseline. Depends only on `repo`.
@@ -260,15 +259,7 @@ private struct HeartRateSection: View {
     }
 
     /// Current zone 1…5 from %HR-max (WHOOP/Karvonen-style bands: 50/60/70/80/90).
-    private func hrZone(_ fraction: Double) -> Int {
-        switch fraction {
-        case ..<0.60: return 1
-        case ..<0.70: return 2
-        case ..<0.80: return 3
-        case ..<0.90: return 4
-        default:      return 5
-        }
-    }
+    private func hrZone(_ fraction: Double) -> Int { HRZone.zone(fraction: fraction) }
 
     /// A short, time-stamped HR series for the hero chart (newest last).
     /// Prefers the accumulated live-HR time-series — that's what a "live" graph should show, and it
@@ -314,7 +305,8 @@ private struct HeartRateSection: View {
                 title: "Heart Rate",
                 subtitle: hrIsDerived ? String(localized: "Estimated from R-R interval")
                     : (hasLiveHR ? String(localized: "Streaming live") : String(localized: "Awaiting strap")),
-                trailing: hasLiveHR ? "\(displayHR!) bpm" : "—",
+                // The live number is the chart's own headline below, so the header does not repeat it.
+                trailing: hasLiveHR ? nil : "—",
                 tint: StrandPalette.metricRose
             ) {
                 heroChart(displayHR: displayHR, hasLiveHR: hasLiveHR,
@@ -338,6 +330,11 @@ private struct HeartRateSection: View {
             hrHistory.append(LiveHRSample(date: now, bpm: Double(v)))
             if hrHistory.count > 180 { hrHistory.removeFirst(hrHistory.count - 180) }
         }
+        // A live-HR surface arms the realtime stream while it is on screen, ref-counted with Live, workouts
+        // and Breathe. Without it this card sat on "Awaiting strap" unless another surface had armed the
+        // stream. Twin of Android HealthScreen's requestRealtimeHr / releaseRealtimeHr.
+        .onAppear { model.startRealtimeHR() }
+        .onDisappear { model.stopRealtimeHR() }
     }
 
     /// The hero chart body: a tall, time-aware HR line tinted to the current zone, with a
@@ -346,6 +343,14 @@ private struct HeartRateSection: View {
                            fraction: Double, zone: Int, series: [LiveHRSample]) -> some View {
         ZStack(alignment: .topTrailing) {
             if series.count > 1 {
+                VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        CountUpText(value: Double(displayHR ?? 0),
+                                    format: { "\(Int($0.rounded()))" },
+                                    font: StrandFont.number(40),
+                                    color: StrandPalette.hrZoneColor(zone))
+                        Text("bpm").font(StrandFont.subhead).foregroundStyle(StrandPalette.textTertiary)
+                    }
                 LiveTimeChart(
                     samples: series,
                     gradient: Gradient(colors: [
@@ -356,6 +361,7 @@ private struct HeartRateSection: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel("Live heart rate over time")
                 .accessibilityValue(hasLiveHR ? "\(displayHR ?? 0) beats per minute, zone \(zone)" : "no data")
+                }
             } else {
                 VStack(spacing: NoopMetrics.space2) {
                     // The big fallback numeral ticks up to the live value (the hero number) — under
@@ -421,9 +427,10 @@ private struct LiveTimeChart: View {
     private var yDomain: ClosedRange<Double> {
         let values = samples.map(\.bpm)
         guard let lo = values.min(), let hi = values.max() else { return 0...1 }
-        if lo == hi { return (lo - 5)...(hi + 5) }
-        let pad = (hi - lo) * 0.12
-        return (lo - pad)...(hi + pad)
+        // At least a 20 bpm span: a steady heart rate reads as a calm line, not a cliff.
+        let mid = (lo + hi) / 2
+        let half = max((hi - lo) / 2 * 1.15, 10)
+        return (mid - half)...(mid + half)
     }
 
     /// A vertical gradient keyed bottom→top so the stroke colour tracks the zone band.
@@ -451,6 +458,13 @@ private struct LiveTimeChart: View {
         return min(max((value - lo) / (hi - lo), 0), 1)
     }
 
+    /// The rolling 3-minute window the buffer holds, fixed so the trace fills in from the right instead
+    /// of stretching a few seconds across the whole width (which also crowded the axis with seconds).
+    private var xDomain: ClosedRange<Date> {
+        let end = samples.last?.date ?? Date()
+        return end.addingTimeInterval(-180)...end
+    }
+
     var body: some View {
         Chart(samples) { s in
             AreaMark(
@@ -472,21 +486,28 @@ private struct LiveTimeChart: View {
             .interpolationMethod(.catmullRom)
             .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
             .foregroundStyle(lineGradient)
+
+            if s.id == samples.last?.id {
+                PointMark(x: .value("Time", s.date), y: .value("BPM", s.bpm))
+                    .symbolSize(60)
+                    .foregroundStyle(StrandPalette.sample(stops: gradient.stops, at: unit(s.bpm)))
+            }
         }
         .chartYScale(domain: yDomain)
+        .chartXScale(domain: xDomain)
         // catmullRom overshoots on sharp HR turns and the area fill draws unclipped — clip the
         // plot so nothing bleeds below the card (mirrors TrendChart's fix for #104).
         .chartPlotStyle { plotArea in plotArea.clipped() }
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+            AxisMarks(values: .stride(by: .minute)) { _ in
                 AxisGridLine().foregroundStyle(StrandPalette.hairline.opacity(0.4))
-                AxisValueLabel(format: .dateTime.hour().minute().second())
+                AxisValueLabel(format: .dateTime.hour().minute())
                     .foregroundStyle(StrandPalette.textTertiary)
                     .font(StrandFont.footnote)
             }
         }
         .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
                 AxisGridLine().foregroundStyle(StrandPalette.hairline.opacity(0.4))
                 AxisValueLabel().foregroundStyle(StrandPalette.textTertiary)
                     .font(StrandFont.footnote)
@@ -519,6 +540,7 @@ private struct LiveTimeChart: View {
                 .animation(StrandMotion.fade, value: hoverX)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .contentShape(Rectangle())
+                .chartTouchScrub($hoverX)
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     // Non-animating transaction: otherwise crossing the plot edge re-runs the line's
                     // draw-on animation and flickers the curve (mirrors TrendChart #104).
@@ -558,7 +580,8 @@ private struct RecoveryContributorsSection: View {
     }
 
     var body: some View {
-        let latest = repo.days.last
+        // The row the Charge itself describes: after midnight the newest row is an empty new day.
+        let latest = Repository.widgetAnchor(days: repo.days) ?? repo.days.last
         // A contributor needs at least the recovery seed depth of prior nights to score against
         // a baseline; below that we show CALIBRATING and leave the bars unfilled but honest.
         let priorCount = repo.days.dropLast().compactMap(\.avgHrv).filter { $0 > 0 }.count
@@ -623,7 +646,7 @@ private struct RecoveryContributorsSection: View {
                 label: "Respiratory",
                 strength: lowerIsBetter(latest?.respRateBpm, base: respBase),
                 word: word(lowerIsBetter(latest?.respRateBpm, base: respBase)),
-                detail: latest?.respRateBpm.map { String(format: "%.1f rpm", $0) } ?? "—",
+                detail: latest?.respRateBpm.map { String(format: "%.1f ", locale: AppLanguage.activeLocale, $0) + String(localized: "rpm") } ?? "—",
                 tint: StrandPalette.sleepLight),       // respiratory shares the blue world
         ]
     }
@@ -732,6 +755,8 @@ private struct FitnessAgeSection: View {
     /// Estimator captured beside the latest value. nil is an honest legacy-unknown state, never inferred
     /// from today's waist because the profile may have changed since the point was scored.
     @State private var vo2maxEstimator: Vo2MaxEstimator?
+    /// Apple Health's own latest figure, dated, for the line under NOOP's estimate.
+    @State private var appleVO2Note: String?
     @State private var loaded = false
     /// True while a manual "refresh Fitness Age" recompute is running (spinner in the readiness card).
     @State private var refreshing = false
@@ -779,8 +804,7 @@ private struct FitnessAgeSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Fitness Age", overline: "Weekly",
-                          trailing: fitnessAge != nil ? String(localized: "vs age \(profile.age)") : nil)
+            SectionHeader("Cardio fitness", overline: "Weekly")
             content
         }
         .sheet(item: $fitnessSheet) { which in
@@ -789,7 +813,7 @@ private struct FitnessAgeSection: View {
                 case .trend:
                     if let m = fitnessAgeMetric { MetricDetailView(metric: m) }
                 case .settings:
-                    SettingsView()
+                    SettingsView(page: .profile)
                 }
             }
             #if os(macOS)
@@ -832,14 +856,6 @@ private struct FitnessAgeSection: View {
             // Brief read of the weekly value; honest placeholder rather than an empty gap.
             ComingSoon(what: "Reading your Fitness Age…", symbol: "figure.run")
         }
-    }
-
-    /// The hero vessel's fill (0…1): younger reads FULLER. Maps a fitness age across a 20…70-year span
-    /// onto a full→empty gauge, so a 30-year fitness age fills high and a 65 fills low. Purely a visual
-    /// anchor for the gauge — the number and the ± band carry the real read-out.
-    private func fitnessAgeFraction(_ age: Double) -> Double {
-        let lo = 20.0, hi = 70.0
-        return max(0.05, min(1, (hi - age) / (hi - lo)))
     }
 
     /// The younger/older-than-your-age subtitle as whole-phrase variants per count and direction, so
@@ -904,31 +920,12 @@ private struct FitnessAgeSection: View {
             // Tap the hero body to open the full "fitness_age" trend.
             Button { fitnessSheet = .trend } label: {
                 HStack(alignment: .center, spacing: NoopMetrics.space5) {
-                    // The signature liquid gauge anchors the hero: a vessel tinted to the Charge world,
-                    // filled by how young the fitness age reads (younger = fuller), with the age counting
-                    // up over it. Same HeroScoreCell idiom as Today. tapPassesThrough is what actually makes
-                    // taps reach the trend Button: a plain splash gesture on the vessel swallows them.
-                    ZStack {
-                        LiquidVessel(value: fitnessAgeFraction(age), tint: StrandPalette.chargeColor,
-                                     animated: true, tapPassesThrough: true)
-                            .frame(width: 96, height: 96)
-                        CountUpNumber(value: Double(shown), font: StrandFont.rounded(30), prefix: bound)
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.5), radius: 6, y: 1)
-                            .allowsHitTesting(false)
-                    }
-                    VStack(alignment: .leading, spacing: NoopMetrics.space1) {
-                        Text("Fitness Age").strandOverline()
-                        Text(ageDeltaLine(years: years, younger: younger, bound: bound))
-                            .font(StrandFont.subhead)
-                            .foregroundStyle(younger ? StrandPalette.statusPositive : StrandPalette.statusWarning)
-                    }
-                    Spacer(minLength: 0)
-                    if let vo2 = vo2max {
-                        VStack(alignment: .trailing, spacing: 2) {
+                    // VO₂max leads and Fitness Age supports it, so the page has one headline age (Body Age).
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let vo2 = vo2max {
                             Text("VO₂max").strandOverline()
-                            Text(String(format: "%.0f", vo2))
-                                .font(StrandFont.number(30))
+                            Text(verbatim: String(format: "%.0f", vo2))
+                                .font(StrandFont.number(44))
                                 .foregroundStyle(StrandPalette.metricCyan)
                             Text("ml/kg/min")
                                 .font(StrandFont.footnote)
@@ -936,7 +933,22 @@ private struct FitnessAgeSection: View {
                             Text("\(String(localized: "On-device")) · \(vo2MaxEstimatorDisplayName(vo2maxEstimator))")
                                 .font(StrandFont.footnote)
                                 .foregroundStyle(StrandPalette.textTertiary)
+                        } else {
+                            Image(systemName: "figure.run")
+                                .font(StrandFont.number(34))
+                                .foregroundStyle(StrandPalette.metricCyan)
                         }
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: NoopMetrics.space1) {
+                        Text("Fitness Age").strandOverline()
+                        Text(verbatim: "\(bound)\(shown)")
+                            .font(StrandFont.number(22))
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text(ageDeltaLine(years: years, younger: younger, bound: bound))
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(younger ? StrandPalette.statusPositive : StrandPalette.statusWarning)
+                            .multilineTextAlignment(.trailing)
                     }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
@@ -949,6 +961,18 @@ private struct FitnessAgeSection: View {
             .accessibilityElement(children: .ignore)
             // The spoken label carries the bound too, so a screen reader is not told a floored reading is exact.
             .accessibilityLabel("Fitness Age \(bound)\(shown), \(ageDeltaLine(years: years, younger: younger, bound: bound)). Tap to see the trend.")
+
+            Text("Your heart and lungs only: resting heart rate and how active you are.")
+                .font(StrandFont.footnote)
+                .foregroundStyle(StrandPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if vo2max != nil {
+                Text(verbatim: [GlanceVO2.estimateNote, appleVO2Note].compactMap { $0 }.joined(separator: " "))
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             // At a bound the age has stopped carrying information: every model output past the end of
             // the scale banks as the same number, so someone still improving sees nothing move (#2184).
@@ -1024,6 +1048,7 @@ private struct FitnessAgeSection: View {
             vo2max = nil
             vo2maxEstimator = nil
         }
+        appleVO2Note = await GlanceVO2.appleNote(repo)
         loaded = true
     }
 }
@@ -1193,14 +1218,12 @@ private struct ReadinessChecklistCard: View {
 
 // MARK: - Vitality / Body Age
 
-/// The "Vitality" section: a weekly wellness score (0–100) + a Body Age in years, computed by
-/// IntelligenceEngine from the published mortality-hazard model and read back from the metricSeries.
+/// The "Body Age" section: the page's one headline age, computed by IntelligenceEngine from the published mortality-hazard model and read back from the metricSeries.
 /// A wellness trend from your habits — NOT a clinical biological age. Recomputes the live best/worst
 /// factor the same way the engine does, for the plain-English "why".
 private struct VitalitySection: View {
     @EnvironmentObject var repo: Repository
     @EnvironmentObject var profile: ProfileStore
-    @State private var vitality: Double?
     @State private var bodyAge: Double?
     @State private var loaded = false
 
@@ -1210,20 +1233,20 @@ private struct VitalitySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Vitality", overline: "Weekly",
-                          trailing: bodyAge != nil ? String(localized: "Body Age \(Int((bodyAge ?? 0).rounded()))") : nil)
-            if let v = vitality, let ba = bodyAge {
-                hero(vitality: v, bodyAge: ba)
+            SectionHeader("Body Age", overline: "Weekly",
+                          trailing: bodyAge != nil ? String(localized: "vs age \(profile.age)") : nil)
+            if let ba = bodyAge {
+                hero(bodyAge: ba)
             } else if loaded {
-                ComingSoon(what: "A few more days and we can show your Vitality.", symbol: "sparkles")
+                ComingSoon(what: "A few more days and we can show your Body Age.", symbol: "sparkles")
             } else {
-                ComingSoon(what: "Reading your Vitality…", symbol: "sparkles")
+                ComingSoon(what: "Reading your Body Age…", symbol: "sparkles")
             }
         }
         .task(id: repo.refreshSeq) { await load() }
     }
 
-    private func hero(vitality v: Double, bodyAge ba: Double) -> some View {
+    private func hero(bodyAge ba: Double) -> some View {
         let delta = Double(profile.age) - ba
         let younger = delta >= 0
         let yrs = Int(abs(delta).rounded())
@@ -1232,45 +1255,33 @@ private struct VitalitySection: View {
         let worst = sorted.last
         return VStack(alignment: .leading, spacing: NoopMetrics.space4) {
             HStack(alignment: .center, spacing: NoopMetrics.space5) {
-                // The weekly Vitality score (0…100) as the signature liquid gauge: a vessel tinted to the
-                // Charge world, filled to the score, with the number counting up over it (Today's
-                // HeroScoreCell idiom). Taps splash the gauge; the number is hit-transparent.
-                VStack(alignment: .leading, spacing: NoopMetrics.space1) {
-                    Text("Vitality").strandOverline()
-                    ZStack {
-                        LiquidVessel(value: max(0, min(1, v / 100)), tint: StrandPalette.chargeColor, animated: true)
-                            .frame(width: 108, height: 108)
-                        VStack(spacing: 0) {
-                            CountUpNumber(value: v, font: StrandFont.rounded(38))
-                                .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.5), radius: 6, y: 1)
-                            Text("of 100").font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
-                        }
-                        .allowsHitTesting(false)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Vitality \(Int(v.rounded())) out of 100")
-                }
-                Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: NoopMetrics.space1) {
-                    Text("Body Age").strandOverline()
+                AgeGlobeBadge(tint: younger ? StrandPalette.statusPositive : StrandPalette.statusWarning) {
                     CountUpText(value: ba,
                                 format: { "\(Int($0.rounded()))" },
                                 font: StrandFont.number(34),
                                 color: StrandPalette.textPrimary)
-                    Text(bodyAgeDeltaLine(yrs: yrs, younger: younger))
-                        .font(StrandFont.footnote)
-                        .foregroundStyle(younger ? StrandPalette.statusPositive : StrandPalette.statusWarning)
                 }
+                .frame(width: 96, height: 96)
+                VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+                    Text(BodyAgeText.delta(yrs: yrs, younger: younger))
+                        .font(StrandFont.headline)
+                        .foregroundStyle(younger ? StrandPalette.statusPositive : StrandPalette.statusWarning)
+                    Text("Your overall health: sleep, resting heart rate, HRV and steps.")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
             }
+            .accessibilityElement(children: .combine)
             if (best?.lnHazard ?? 0) < 0 || (worst?.lnHazard ?? 0) > 0 {
                 Divider().overlay(StrandPalette.hairline)
                 if let best, best.lnHazard < 0 {
-                    Text("Helping most: \(best.label)")
+                    Text("Helping most: \(VitalityBreakdown.label(best.key))")
                         .font(StrandFont.footnote).foregroundStyle(StrandPalette.statusPositive)
                 }
                 if let worst, worst.lnHazard > 0 {
-                    Text("Holding you back: \(worst.label)")
+                    Text("Holding you back: \(VitalityBreakdown.label(worst.key))")
                         .font(StrandFont.footnote).foregroundStyle(StrandPalette.statusWarning)
                 }
             }
@@ -1287,12 +1298,7 @@ private struct VitalitySection: View {
         .clipShape(RoundedRectangle(cornerRadius: NoopMetrics.cardRadius, style: .continuous))
     }
 
-    private func bodyAgeDeltaLine(yrs: Int, younger: Bool) -> String {
-        BodyAgeText.delta(yrs: yrs, younger: younger)
-    }
-
     private func load() async {
-        vitality = (await repo.exploreSeries(key: "vitality", source: "my-whoop")).last?.value
         bodyAge = (await repo.exploreSeries(key: "body_age", source: "my-whoop")).last?.value
         loaded = true
     }
@@ -1301,18 +1307,32 @@ private struct VitalitySection: View {
 /// The inputs behind Vitality / Body Age's "what's driving it" breakdown, shared by the Health tab and
 /// Glance's Body Age page so both explain the number the same way.
 enum VitalityBreakdown {
+    /// A factor's name in the app's language; the engine's own `label` is English only.
+    static func label(_ key: String) -> String {
+        switch key {
+        case "rhr":         return String(localized: "Resting heart rate")
+        case "sleep":       return String(localized: "Sleep duration")
+        case "consistency": return String(localized: "Steady sleep length")
+        case "hrv":         return String(localized: "Heart-rate variability")
+        case "steps":       return String(localized: "Daily steps")
+        default:            return String(localized: "Cardio fitness")
+        }
+    }
+
     /// The last 7 days aggregated EXACTLY as the stored headline does (IntelligenceEngine), so the
     /// breakdown reconciles with the Vitality / Body Age number it explains rather than being recomputed
     /// on different statistics: resting HR + HRV are MEDIANED (robust to one outlier night), sleep +
     /// steps are MEANED. Using the mean for all four let a single bad RHR/HRV reading drift the breakdown
     /// out of step with the median-based headline (code review).
     @MainActor
-    static func inputs(days: [DailyMetric], age: Int) -> VitalityEngine.Inputs {
-        let last7 = days.suffix(7)
+    static func inputs(days: [DailyMetric], age: Int,
+                       today: String = Repository.localDayKey(Date())) -> VitalityEngine.Inputs {
+        let last7 = week(days)
         let nights = last7.compactMap { $0.totalSleepMin }.map { Double($0) / 60.0 }.filter { $0 > 0 }
         let hrvs = last7.compactMap { $0.avgHrv }
         let rhrs = last7.compactMap { $0.restingHr }.map(Double.init)
-        let steps = last7.compactMap { $0.steps }.map(Double.init)
+        // Today's count is still growing; averaged in, it made Body Age read older every morning.
+        let steps = last7.filter { $0.day != today }.compactMap { $0.steps }.map(Double.init)
         func mean(_ a: [Double]) -> Double? { a.isEmpty ? nil : a.reduce(0, +) / Double(a.count) }
         return VitalityEngine.Inputs(
             chronoAge: Double(age),
@@ -1322,6 +1342,22 @@ enum VitalityBreakdown {
             rmssd: hrvs.isEmpty ? nil : IntelligenceEngine.medianOf(hrvs),
             rmssdNorm: VitalityEngine.rmssdNorm(forAge: Double(age)),
             steps: mean(steps))
+    }
+
+    /// Nights of sleep a Body Age needs before it is written, the same as Fitness Age asks for.
+    static let minNights = 4
+
+    /// The seven calendar days ending on the newest day with a night in it, not the last seven stored rows,
+    /// which after a gap reach back further than a week.
+    static func week(_ days: [DailyMetric]) -> [DailyMetric] {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        guard let newest = days.filter({ $0.totalSleepMin != nil }).map(\.day).max(),
+              let end = f.date(from: newest) else { return [] }
+        let first = f.string(from: end.addingTimeInterval(-6 * 86_400))
+        return days.filter { $0.day >= first }.sorted { $0.day < $1.day }
     }
 }
 

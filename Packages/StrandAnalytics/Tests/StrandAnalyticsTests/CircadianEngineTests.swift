@@ -37,8 +37,21 @@ final class CircadianEngineTests: XCTestCase {
         let bins = profile(mesor: 50, amp: 30, acrophase: 15)
         let est = CircadianEngine.estimatePhase(bins: bins, daysObserved: 20, habitualWakeHour: 7)!
         XCTAssertEqual(est.confidence, .solid)
-        // Acrophase 15:00 → derived temp-min ≈ 15 − 12 = 03:00.
-        XCTAssertEqual(est.tempMinHour, 3, accuracy: 1e-6)
+        // Acrophase 15:00 → derived temp-min = 15 − 10.5 = 04:30.
+        XCTAssertEqual(est.tempMinHour, 4.5, accuracy: 1e-6)
+    }
+
+    /// Someone who keeps a regular eight-hour night is aligned with their own schedule, whenever they sleep.
+    func testRegularSleeperReadsAligned() {
+        for wake in [5.0, 7.0, 9.0, 11.0] {
+            let bins = (0..<24).map { h -> CircadianEngine.ActivityBin in
+                let t = Double(h) + 0.5
+                let sinceWake = (t - wake + 24).truncatingRemainder(dividingBy: 24)
+                return .init(hour: t, activity: sinceWake < 16 ? 80 : 52)
+            }
+            let est = CircadianEngine.estimatePhase(bins: bins, daysObserved: 20, habitualWakeHour: wake)!
+            XCTAssertEqual(est.offsetVsScheduleMinutes, 0, accuracy: 10, "wake \(wake)")
+        }
     }
 
     func testThinDataIsWideOrUnreadable() {

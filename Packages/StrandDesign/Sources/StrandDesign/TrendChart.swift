@@ -72,6 +72,27 @@ public struct TrendPoint: Identifiable, Sendable {
     }
 }
 
+/// The whole-day x-axis every non-workout trend uses (see the note where it is applied).
+private struct DayAxisModifier: ViewModifier {
+    let days: [Date]
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.chartXAxis {
+                AxisMarks(values: days) { _ in
+                    AxisGridLine().foregroundStyle(StrandPalette.hairline.opacity(0.4))
+                    AxisValueLabel(format: ChartAxisDays.labelFormat(for: days))
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .font(StrandFont.footnote)
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct WorkoutTimeAxisModifier: ViewModifier {
     let range: ClosedRange<Date>?
 
@@ -82,13 +103,10 @@ private struct WorkoutTimeAxisModifier: ViewModifier {
             content
                 .chartXScale(domain: range)
                 .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 5)) { value in
+                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
                     AxisGridLine().foregroundStyle(StrandPalette.hairline.opacity(0.4))
-                    AxisValueLabel {
-                        if let date = value.as(Date.self) {
-                            Text(elapsedLabel(date, start: range.lowerBound))
-                        }
-                    }
+                    // Clock times, matching the session's "08:37-09:18" header and the tooltip.
+                    AxisValueLabel(format: .dateTime.hour().minute())
                     .foregroundStyle(StrandPalette.textTertiary)
                     .font(StrandFont.footnote)
                 }
@@ -96,13 +114,6 @@ private struct WorkoutTimeAxisModifier: ViewModifier {
         } else {
             content
         }
-    }
-
-    private func elapsedLabel(_ date: Date, start: Date) -> String {
-        let elapsed = max(0, Int(date.timeIntervalSince(start)))
-        let minutes = elapsed / 60
-        if minutes >= 60 { return String(format: "%d:%02d", minutes / 60, minutes % 60) }
-        return String(format: String(localized: "%lld minutes"), Int64(minutes))
     }
 }
 
@@ -421,14 +432,10 @@ public struct TrendChart: View {
         // Naming the days outright makes a duplicate structurally impossible: the marks are distinct
         // start-of-day instants, so no two can format to the same date, whatever the window. The explicit
         // day-only format keeps a mark from ever printing a time as well.
-        .chartXAxis {
-            AxisMarks(values: axisDays) { _ in
-                AxisGridLine().foregroundStyle(StrandPalette.hairline.opacity(0.4))
-                AxisValueLabel(format: ChartAxisDays.labelFormat(for: axisDays))
-                    .foregroundStyle(StrandPalette.textTertiary)
-                    .font(StrandFont.footnote)
-            }
-        }
+        // A workout's session axis REPLACES the day axis rather than being stacked after it: the first
+        // `.chartXAxis` applied wins, so a 40-minute session drew the day axis, whose only mark (midnight)
+        // fell outside the session, and showed no times at all.
+        .modifier(DayAxisModifier(days: axisDays, enabled: workoutTimeAxis == nil))
         .modifier(WorkoutTimeAxisModifier(workoutTimeAxis))
         .chartYAxis {
             if let step = yAxisStep, step > 0 {
@@ -508,6 +515,8 @@ public struct TrendChart: View {
                     }
                     .onEnded { _ in holdingBar = false; hoverX = nil },
                     including: showsHover && showsBars ? .all : .none)
+                // Touch scrubbing for every line chart: press and hold, then drag.
+                .chartTouchScrub($hoverX, enabled: showsHover && !showsBars, clamp: plot.minX...plot.maxX)
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     guard showsHover else { return }
                     // Update the hover position in a NON-animating transaction. Otherwise entering or

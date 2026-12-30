@@ -152,6 +152,10 @@ object ExerciseTypes {
         // Polo: as Horseback riding already does.
         "Polo" to EX.EXERCISE_TYPE_OTHER_WORKOUT,
         "Skydiving" to EX.EXERCISE_TYPE_OTHER_WORKOUT,
+        // Multi-part races (twin of the Swift catalogue): Hyrox writes as HIIT, the nearest HC type;
+        // Health Connect has no multisport type, so Triathlon writes as "Other" under its own name.
+        "Hyrox" to EX.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING,
+        "Triathlon" to EX.EXERCISE_TYPE_OTHER_WORKOUT,
     )
 
     /** Types where a route makes sense -> GPS defaults on. */

@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import StrandDesign
+import WhoopStore
 import UserNotifications
 
 /// iOS entry point. Unlike the macOS app (which adds a `MenuBarExtra` scene), iOS uses a single
@@ -55,6 +56,7 @@ struct StrandiOSApp: App {
         // #1008: pin the pre-change Overnight-only default for existing installs before
         // anything reads it. Idempotent; a no-op on fresh installs and after the first launch.
         PuffinExperiment.migrateContinuousHrvOvernightDefault()
+        StarterSettings.seedIfFresh()
         #if DEBUG
         // DEBUG-only promo-screenshot harness: when launched with `--demo-hour <Int>`, pin Today to that
         // hour's day-cycle scene + a per-hour stat frame. No-op (active stays nil) when the arg is absent.
@@ -84,9 +86,11 @@ struct StrandiOSApp: App {
         let router = NavRouter()
         _router = StateObject(wrappedValue: router)
         NotificationPresenter.shared.onCoachBriefTapped = { [weak router] in router?.openCoach() }
-        NotificationPresenter.shared.onAutoWorkoutTapped = { [weak router] in router?.openWorkoutSuggestion() }
         let model = AppModel()
         _model = StateObject(wrappedValue: model)
+        NotificationPresenter.shared.onAutoWorkoutAnswer = { [weak router, weak model] answer in
+            if answer == .open { router?.openWorkoutSuggestion() } else { await model?.answerAutoWorkout(answer) }
+        }
         CoachBriefScheduler.register(generateBrief: { [weak coach = model.coach] in
             await coach?.generateBrief()
         }, log: { [weak model] line in
@@ -173,7 +177,6 @@ struct StrandiOSApp: App {
         // scenePhase pass below starts the offload and wrote to Health in parallel with it, so a night
         // synced on open only reached Health at the next launch. Weak so the scene owns the bridge's
         // lifetime; the bridge no-ops unless Health was authorized.
-        model.repo.appleHealthSyncNow = { [weak bridge] in await bridge?.sync() ?? false }
         model.healthWriteBack = { [weak bridge] in
             _ = await bridge?.writeBackAfterNewData()
         }
@@ -291,6 +294,12 @@ struct StrandiOSApp: App {
                     Task { await WidgetSnapshot.publishLive(from: model) }
                 }
                 .onReceive(model.live.$connected.dropFirst()) { _ in
+                    guard scenePhase == .active else { return }
+                    Task { await WidgetSnapshot.publishLive(from: model) }
+                }
+                // Today's live step count, so the widgets' steps follow a walk while the app is open
+                // (deduped in hundreds by `renderedContentChanged`).
+                .onReceive(TodayLive.shared.$stepTicks.dropFirst().removeDuplicates()) { _ in
                     guard scenePhase == .active else { return }
                     Task { await WidgetSnapshot.publishLive(from: model) }
                 }
@@ -569,6 +578,119 @@ private struct iOSRootView: View {
 #if DEBUG
 /// DEBUG-only screenshot harness. Maps `--demo-screen <name>` to a single screen so a seeded
 /// simulator build can be captured deterministically (verification + marketing). Stripped from Release.
+/// A workout page for one sport over the last hour of seeded heart rate, as the Workouts list opens it.
+private struct WorkoutDemoHost: View {
+    let sport: String
+    var body: some View {
+        let end = Int(Date().timeIntervalSince1970) - 600
+        let family = WorkoutFamily.of(sport)
+        let distance: Double? = switch family {
+            case .run: 8_400
+            case .walk: 5_200
+            case .ride: 24_000
+            case .swim: 1_500
+            case .row: 6_000
+            default: nil
+        }
+        let _ = Self.seedRoute(sport: sport, start: end - 2_700, meters: distance, family: family)
+        let _ = Self.seedTimer(start: end - 2_700, family: family)
+        NavigationStack {
+            WorkoutDetailView(row: WorkoutRow(startTs: end - 2_700, endTs: end, sport: sport, source: "manual",
+                                              durationS: 2_700, energyKcal: 480, avgHr: 148, maxHr: 176,
+                                              strain: 62, distanceM: distance, zonesJSON: nil, notes: nil, steps: nil))
+        }
+    }
+}
+
+extension WorkoutDemoHost {
+    /// A training-clock log across the demo workout so its Sections and tagging show: EMOM minutes
+    /// alternating two named exercises, a rest after twenty. Debug harness only.
+    static func seedTimer(start: Int, family: WorkoutFamily) {
+        guard [.strength, .intervals, .multisport].contains(family) else { return }
+        let names = family == .strength ? ["Bench press", "Pull-ups", "Dips"] : ["Ski", "Burpees", ""]
+        var marks: [WorkoutTimerRun.Mark] = []
+        var t = start
+        for i in 0..<36 {
+            if i == 18 {
+                marks.append(.init(ts: t, kind: "blockRest", name: nil, step: 18, block: 1)); t += 120
+            }
+            let n = names[i % names.count]
+            marks.append(.init(ts: t, kind: "work", name: n.isEmpty ? nil : n, step: i % 18 + 1, block: i < 18 ? 1 : 2))
+            t += 60
+        }
+        WorkoutTimerLog.save(WorkoutTimerRun(startTs: start, endTs: t, marks: marks))
+    }
+
+    /// A timed route for the demo page so its splits and map show: a loop near London at a pace that
+    /// eases off and picks up again, with a one-minute stop in the middle. Debug harness only.
+    static func seedRoute(sport: String, start: Int, meters: Double?, family: WorkoutFamily) {
+        guard let meters, [.run, .walk, .ride].contains(family) else { return }
+        var pts: [WorkoutRoutePoint] = []
+        var t = Int64(start) * 1000, lat = 51.5, lon = -0.12, done = 0.0
+        let step = 20.0
+        while done < meters {
+            let km = done / 1000
+            let pace = (family == .ride ? 120.0 : 300.0) + 25 * sin(km)          // seconds per km
+            t += Int64(step / 1000 * pace * 1000)
+            if abs(km - 4) < 0.01 { t += 60_000 }                               // a stop at a crossing
+            lat += step / 111_194.9 * cos(km)
+            lon += step / 69_000 * sin(km)
+            done += step
+            pts.append(WorkoutRoutePoint(lat: lat, lon: lon, accuracyM: 5, tMs: t))
+        }
+        let route = WorkoutRoute(polyline: RouteMath.encode(pts.map { RouteMath.LatLng($0.lat, $0.lon) }),
+                                 distanceM: meters, points: pts)
+        RouteStore.store(route, startTs: start, sport: sport)
+    }
+}
+
+private struct LiveWorkoutDemoHost: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        LiveWorkoutView(onClose: {})
+            .environmentObject(model.live)
+            .onAppear { if model.activeWorkout == nil { model.startWorkout(sport: "Hyrox") } }
+    }
+}
+
+private struct TimerDemoHost: View {
+    let run: Bool
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        WorkoutTimerSheet(timer: model.workoutTimer)
+            .onAppear {
+                var c = WorkoutTimerConfig()
+                c.mode = .emom; c.emomEverySec = 60; c.emomTotalSec = 600; c.blocks = 3; c.blockRestSec = 120
+                c.names = [["250/200m Ski", "Burpee broad jump"], ["250/200m Row", "Wall balls"],
+                           ["350/280m Air Bike", "Farmer carry"]]
+                if run { model.workoutTimer.start(c, at: Date().addingTimeInterval(-47)) } else { model.workoutTimer.save(c) }
+            }
+    }
+}
+
+/// The Coach page over a sample brief, as no simulator has a model to write one.
+private struct CoachDemoHost: View {
+    @EnvironmentObject private var coach: AICoachEngine
+    var body: some View {
+        CoachHomeView().onAppear {
+            coach.pageBrief = CoachBriefContent(
+                headline: "Steady day",
+                readiness: "Last night was a normal one for you, so a controlled session is fine today.",
+                today: [.init(title: "Train", detail: "Do 45 minutes of strength, aiming for an effort around 55."),
+                        .init(title: "Walk", detail: "Add a brisk 20-minute walk this afternoon.")])
+        }
+    }
+}
+
+/// The trends report presented as a real sheet, so its iPhone sizing is what gets captured.
+private struct TrendsReportDemoHost: View {
+    @EnvironmentObject private var repo: Repository
+    @State private var shown = true
+    var body: some View {
+        Color.clear.sheet(isPresented: $shown) { TrendsReportSheet(days: repo.days) }
+    }
+}
+
 enum DemoScreens {
     /// The screen named by `--demo-screen <name>`, or nil if the arg is absent/unknown.
     static var requested: AnyView? {
@@ -582,6 +704,16 @@ enum DemoScreens {
         // capture.
         case "liquidtoday": return AnyView(LiquidTodayView())
         case "trends":   return AnyView(TrendsView())
+        case "trendsreport": return AnyView(TrendsReportDemoHost())
+        // The workout timer set to "session A" (3 × EMOM 10′, 2′ rest, alternating names); "timerrun" starts it.
+        case "liveworkout": return AnyView(LiveWorkoutDemoHost())
+        case "timer", "timerrun": return AnyView(TimerDemoHost(run: args[i + 1].lowercased() == "timerrun"))
+        // `--demo-screen workout --demo-sport Hyrox`: a workout page for the named sport over seeded HR.
+        case "workout":
+            let sport = args.firstIndex(of: "--demo-sport").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+                ?? "Running"
+            return AnyView(WorkoutDemoHost(sport: sport))
+        case "coach":    return AnyView(CoachDemoHost())
         case "sleep":    return AnyView(SleepView())
         case "live":     return AnyView(LiveView())
         case "stress":   return AnyView(StressView())

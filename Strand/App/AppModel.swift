@@ -94,6 +94,8 @@ final class AppModel: ObservableObject {
     /// "manual"), which then shows in the Workouts view. The day's strain already counts this HR (it's
     /// the same live stream the store persists), so this is a per-session annotation, not a double-count.
     @Published var activeWorkout: ActiveWorkout?
+    /// The training clock opened from a live workout (EMOM, intervals, countdown) with its strap buzzes.
+    let workoutTimer = WorkoutTimer()
     /// The just-ended workout, for a brief inline confirmation on Live (cleared on the next start).
     @Published var lastWorkout: WorkoutRow?
 
@@ -289,7 +291,12 @@ final class AppModel: ObservableObject {
         live.$heartRate.sink { [weak self] hr in
             guard let self else { return }
             self.ingestHR(heartRate: hr, rr: self.live.rr)
+            // Heart-rate samples keep arriving with the phone locked, so they also keep the timer on time.
+            self.workoutTimer.tick()
         }.store(in: &hrCancellables)
+        // The timer's cues are explicit choices made in the timer itself (any can be Off), so the buzz
+        // is the ungated one. Same confirmed pattern the interval timer uses; only the repeat count varies.
+        workoutTimer.buzz = { [weak self] loops in self?.buzz(loops: loops) }
         live.$rr.sink { [weak self] rr in
             guard let self else { return }
             self.ingestHR(heartRate: self.live.heartRate, rr: rr)
@@ -361,10 +368,16 @@ final class AppModel: ObservableObject {
         repo.$days.sink { [weak self] days in
             self?.evaluateIllness(days)
             self?.evaluateStrainTarget()
-            self?.evaluateAutoWorkout()
+            Task { [weak self] in await self?.recordAutoWorkouts() }
             // Keep the battery night-guard's learned bedtime warm off the same signal (throttled inside).
             self?.refreshHabitualMidsleep()
         }.store(in: &hrCancellables)
+        #if os(iOS)
+        // An automatic workout renamed or removed, in the app or from its notification: the Last workout widget follows.
+        repo.$suggestionRevision.dropFirst().sink { [weak self] _ in
+            Task { [weak self] in if let self { await WidgetSnapshot.publish(from: self) } }
+        }.store(in: &hrCancellables)
+        #endif
         // Re-arm the strap's firmware alarm once the connection has SETTLED — not the instant it (re)bonds.
         // A smart-alarm time changed while the strap was away never reached it , the send is gated on bond
         // , so the strap kept the OLD time and fired at it (#59).
@@ -658,6 +671,12 @@ final class AppModel: ObservableObject {
         self.ble.onSerialIdentityAdopted = { [weak registry] serialId in
             registry?.setActive(serialId)
         }
+        self.ble.lastWakeTs = { [weak repo] in
+            guard let repo else { return nil }
+            let now = Int(Date().timeIntervalSince1970)
+            let sleep = await StressDayCurve.sleepWindows(repo: repo, from: now - 12 * 3600, to: now)
+            return sleep.map(\.end).filter { $0 <= now }.max()
+        }
         self.sourceCoordinator = coordinator
         bindOuraFeatureStatusMirror()
         // #814 READ SPINE (HIGH-1): drive the read side off the registry's `activeDeviceId` for the WHOLE
@@ -747,6 +766,7 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshAfterCompletedBackfill() async {
+        await recordAutoWorkouts(afterSync: true)
         live.append(log: "Backfill: refreshing dashboard cache from completed sync")
         await repo.refresh(days: 120)
         // Score the freshly-offloaded raw data RIGHT NOW rather than waiting for the next 15-minute
@@ -948,6 +968,15 @@ final class AppModel: ObservableObject {
         }
         activeWorkout = w
         persistActiveWorkout()
+    }
+
+    /// Multisport: save the running session as its own workout and begin the next sport straight away, so a
+    /// run followed by lifting saves as two workouts, each scored over its own window. Exactly the End and
+    /// Start a wearer would do by hand (same scoring, same short-session rule), without leaving the screen.
+    func switchWorkout(to sport: String) {
+        guard activeWorkout != nil else { return }
+        endWorkout()
+        startWorkout(sport: sport)
     }
 
     /// Abort the active session without saving a workout.
@@ -2019,7 +2048,11 @@ final class AppModel: ObservableObject {
         // spread so a +0.6 °C reads as a meaningful z without needing a separate baseline column.
         var skin: (IllnessSignalEngine.SignalReading, Bool)? = nil
         if let recentSkin = rm({ $0.skinTempDevC }), let latestSkin = latest.skinTempDevC {
-            let z = min(recentSkin, latestSkin) / 0.3 // ~0.3 °C ≈ one personal spread
+            // The wearer's own spread, never under 0.3 °C: at a fixed 0.3 an ordinary night read as abnormal
+            // for anyone whose temperature varies more.
+            let own = base.compactMap(\.skinTempDevC)
+            let spread = mean(own).flatMap { m in mean(own.map { ($0 - m) * ($0 - m) }) }?.squareRoot() ?? 0
+            let z = min(recentSkin, latestSkin) / max(0.3, spread)
             skin = (IllnessSignalEngine.SignalReading(zIllnessward: z), true)
         }
 
@@ -2110,22 +2143,32 @@ final class AppModel: ObservableObject {
         StrainTargetNotifier.onDayUpdate(
             day: row.day,
             dayStrain21: row.strain.map { UnitFormatter.effortValue($0, scale: .whoop) },
-            target21: CoupledView.optimalStrainRange(recovery: row.recovery)?.lowerBound,
+            target21: EffortTarget.band(charge: row.recovery, scale: .whoop, day: row.day, days: repo.days)?.lowerBound,
             enabled: behavior.strainTargetNudge)
     }
 
-    /// Announces a likely workout the detector found after a sync (`AutoWorkoutNotifier`). Throttled, because the
-    /// scan reads two days of heart rate; the detector itself skips anything saved or dismissed.
-    func evaluateAutoWorkout() {
-        guard PuffinExperiment.autoDetectWorkoutsEnabled, AutoWorkoutNotifier.scanIsDue else { return }
+    /// Adds the workouts found in what the strap has sent so far, and announces them (`AutoWorkoutNotifier`).
+    ///
+    /// `afterSync` is the caller that matters: a completed offload, usually with the app in the background. It runs
+    /// before the re-score, which iOS often suspends the app in the middle of, so the workout is saved and announced
+    /// without waiting for the next time NOOP is opened. Every other caller is throttled, because the scan reads two
+    /// days of heart rate.
+    func recordAutoWorkouts(afterSync: Bool = false) async {
+        // A session being recorded is the wearer's own; it is saved when they end it.
+        guard PuffinExperiment.autoDetectWorkoutsEnabled, activeWorkout == nil,
+              afterSync || AutoWorkoutNotifier.scanIsDue else { return }
         AutoWorkoutNotifier.markScanned()
-        Task { [weak self] in
-            guard let self else { return }
-            let c = await self.repo.autoDetectCandidate()
-            self.repo.autoDetectLog?("Workout suggestion scan: \(c.map { "candidate \($0.startSec)-\($0.endSec) avg \($0.avgBpm) peak \($0.peakBpm)" } ?? "none")")
-            guard let c else { return }
-            AutoWorkoutNotifier.onCandidate(startSec: c.startSec, endSec: c.endSec, durationMin: c.durationMin,
-                                            avgBpm: c.avgBpm, enabled: true)
+        let added = await repo.recordAutoWorkouts(complete: afterSync)
+        // On its own: the first one may wait on the permission question, and the sync must not wait with it.
+        Task { for e in added { await AutoWorkoutNotifier.announce(e) } }
+    }
+
+    /// The answer to that notification: opened, renamed or removed.
+    func answerAutoWorkout(_ answer: AutoWorkoutNotifier.Answer) async {
+        switch answer {
+        case .open: break
+        case .remove(let start): await repo.removeAutoWorkout(start: start)
+        case .type(let start, let sport): await repo.setAutoWorkoutType(start: start, sport: sport)
         }
     }
 
@@ -2281,22 +2324,19 @@ final class AppModel: ObservableObject {
             daySet.insert(local / 86_400)
         }
         let bins: [CircadianEngine.ActivityBin] = (0..<24).compactMap { h in
-            counts[h] > 0 ? CircadianEngine.ActivityBin(hour: Double(h), activity: sums[h] / Double(counts[h])) : nil
+            counts[h] > 0 ? CircadianEngine.ActivityBin(hour: Double(h) + 0.5, activity: sums[h] / Double(counts[h])) : nil
         }
         guard bins.count >= 6 else { circadianPhase = nil; return }
-        // Habitual wake from the most recent night's banked wake, falling back to a 07:00 default.
+        // Habitual wake from the last two weeks of nights, falling back to a 07:00 default.
         let wakeHour = habitualWakeHour() ?? 7.0
         circadianPhase = CircadianEngine.estimatePhase(
             bins: bins, daysObserved: daySet.count, habitualWakeHour: wakeHour)
     }
 
-    /// A coarse habitual wake hour (local) from the most recent banked sleep session's end time, for the
-    /// circadian schedule-offset comparison. nil when no sleep is banked.
+    /// The usual wake hour (local), the median the Tonight card uses: one late morning is not a schedule.
+    /// nil when no sleep is banked.
     private func habitualWakeHour() -> Double? {
-        guard let last = repo.sleeps.last else { return nil }
-        let tz = TimeZone.current.secondsFromGMT()
-        let local = (last.endTs + tz) % 86_400
-        return Double((local + 86_400) % 86_400) / 3_600.0
+        TonightPlan.usualWakeMinutes(repo.sleeps.map { ($0.startTs, $0.endTs) }).map { Double($0) / 60 }
     }
 
     // MARK: - v5 local multi-device fusion adapter

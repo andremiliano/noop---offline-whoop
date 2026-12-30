@@ -7,16 +7,40 @@ import SwiftUI
 // bindings, while cards, gauges, typography, and chrome share one maintainable source of truth.
 
 public enum NoopVisualStyle {
-    // Neutral, low-chroma surfaces sampled from the supplied dark-mode reference.
-    public static let canvas = Color(light: "#F3F4F6", dark: "#1D1E23")
-    public static let surface = Color(light: "#FFFFFF", dark: "#2A2C34")
-    public static let surfaceTop = Color(light: "#FFFFFF", dark: "#30323B")
-    public static let surfaceBottom = Color(light: "#F4F5F7", dark: "#282A31")
-    public static let inset = Color(light: "#E8E9ED", dark: "#23252C")
+    // Neutral, low-chroma surfaces sampled from the supplied dark-mode reference. The WHOOP-like look
+    // (`ChartStyle.whoop`) sits darker and flatter in dark mode: a near-black canvas, cards a step above it
+    // and rims barely there, so the coloured rings and figures carry the screen. Light mode is the same in
+    // both. Each variant is built once (`static let`, see #2393); the accessor only picks between them.
+    public static var canvas: Color { StrandPalette.isWhoop ? Whoop.canvas : Base.canvas }
+    public static var surface: Color { StrandPalette.isWhoop ? Whoop.surface : Base.surface }
+    public static var surfaceTop: Color { StrandPalette.isWhoop ? Whoop.surfaceTop : Base.surfaceTop }
+    public static var surfaceBottom: Color { StrandPalette.isWhoop ? Whoop.surfaceBottom : Base.surfaceBottom }
+    public static var inset: Color { StrandPalette.isWhoop ? Whoop.inset : Base.inset }
+    public static var border: Color { StrandPalette.isWhoop ? Whoop.border : Base.border }
+    public static var borderHighlight: Color { StrandPalette.isWhoop ? Whoop.borderHighlight : Base.borderHighlight }
+    public static var divider: Color { StrandPalette.isWhoop ? Whoop.divider : Base.divider }
 
-    public static let border = Color(light: "#D8DAE0", dark: "#373A44")
-    public static let borderHighlight = Color(light: "#FFFFFF", dark: "#4B4E59")
-    public static let divider = Color(light: "#E4E5E9", dark: "#383A43")
+    private enum Base {
+        static let canvas = Color(light: "#F3F4F6", dark: "#1D1E23")
+        static let surface = Color(light: "#FFFFFF", dark: "#2A2C34")
+        static let surfaceTop = Color(light: "#FFFFFF", dark: "#30323B")
+        static let surfaceBottom = Color(light: "#F4F5F7", dark: "#282A31")
+        static let inset = Color(light: "#E8E9ED", dark: "#23252C")
+        static let border = Color(light: "#D8DAE0", dark: "#373A44")
+        static let borderHighlight = Color(light: "#FFFFFF", dark: "#4B4E59")
+        static let divider = Color(light: "#E4E5E9", dark: "#383A43")
+    }
+
+    private enum Whoop {
+        static let canvas = Color(light: "#F3F4F6", dark: "#0B0C0E")
+        static let surface = Color(light: "#FFFFFF", dark: "#17191C")
+        static let surfaceTop = Color(light: "#FFFFFF", dark: "#1B1D21")
+        static let surfaceBottom = Color(light: "#F4F5F7", dark: "#15171A")
+        static let inset = Color(light: "#E8E9ED", dark: "#111315")
+        static let border = Color(light: "#D8DAE0", dark: "#25282D")
+        static let borderHighlight = Color(light: "#FFFFFF", dark: "#2B2E33")
+        static let divider = Color(light: "#E4E5E9", dark: "#24272B")
+    }
 
     public static let primaryText = Color(light: "#17181C", dark: "#F7F7FA")
     public static let secondaryText = Color(light: "#555861", dark: "#C3C4CA")
@@ -26,8 +50,9 @@ public enum NoopVisualStyle {
     public static let mintDeep = Color(light: "#0D765C", dark: "#13A982")
     public static let mintGlow = Color(light: "#38C99E", dark: "#54E6BD")
 
-    public static let cardRadius: CGFloat = 22
-    public static let compactRadius: CGFloat = 16
+    /// Tighter corners in the WHOOP-like look (its cards sit around 14 pt against this app's 22).
+    public static var cardRadius: CGFloat { StrandPalette.isWhoop ? 14 : 22 }
+    public static var compactRadius: CGFloat { StrandPalette.isWhoop ? 12 : 16 }
     public static let pillRadius: CGFloat = 999
     public static let pagePadding: CGFloat = 16
     public static let cardPadding: CGFloat = 16

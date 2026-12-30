@@ -1,4 +1,5 @@
 import XCTest
+import WhoopStore
 @testable import Strand
 
 /// #817 - the day-nav swipe / chevron clamp. The same pure bounds back the swipe gesture, the prev/next
@@ -118,5 +119,37 @@ final class TodayDayNavClampTests: XCTestCase {
         let newer = TodayView.daySwipeDelta(dx: -200)
         XCTAssertEqual(TodayView.clampedDayOffset(current: 0, delta: newer, maxOffset: 30), 0)
         XCTAssertEqual(TodayView.clampedDayOffset(current: 5, delta: newer, maxOffset: 30), 4)
+    }
+
+    // MARK: - dayPickerRange (the home screen's calendar stops where its arrows stop)
+
+    func testCalendarRangeMatchesArrowBounds() {
+        let cal = Calendar.current
+        let anchor = cal.date(from: DateComponents(year: 2026, month: 6, day: 28, hour: 9))!
+        for maxOffset in [0, 1, 4, 90, 400] {
+            let range = LiquidTodayView.dayPickerRange(anchorLogicalDay: anchor, maxOffset: maxOffset)
+            XCTAssertEqual(range.upperBound, anchor)
+            // Picking the oldest offered day lands on the last offset the back arrow can reach.
+            XCTAssertEqual(LiquidTodayView.pickedDayOffset(pickedDate: range.lowerBound, anchorLogicalDay: anchor),
+                           LiquidTodayView.clampedDayOffset(current: maxOffset, delta: 1, maxOffset: maxOffset))
+        }
+        // A negative bound (no data yet) still yields a valid range holding only today.
+        let empty = LiquidTodayView.dayPickerRange(anchorLogicalDay: anchor, maxOffset: -3)
+        XCTAssertEqual(empty.lowerBound, cal.startOfDay(for: anchor))
+    }
+
+    // MARK: - An empty past day gives no advice
+
+    func testADayWithoutANightIsRecognised() {
+        func day(hrv: Double?, rhr: Int?, recovery: Double?) -> DailyMetric {
+            DailyMetric(day: "2026-06-20", totalSleepMin: nil, efficiency: nil, deepMin: nil, remMin: nil,
+                        lightMin: nil, disturbances: nil, restingHr: rhr, avgHrv: hrv, recovery: recovery,
+                        strain: 9, exerciseCount: nil)
+        }
+        XCTAssertTrue(LiquidTodayView.hasNoNight(nil))
+        XCTAssertTrue(LiquidTodayView.hasNoNight(day(hrv: nil, rhr: nil, recovery: nil)))   // effort alone
+        XCTAssertFalse(LiquidTodayView.hasNoNight(day(hrv: 60, rhr: nil, recovery: nil)))
+        XCTAssertFalse(LiquidTodayView.hasNoNight(day(hrv: nil, rhr: 50, recovery: nil)))
+        XCTAssertFalse(LiquidTodayView.hasNoNight(day(hrv: nil, rhr: nil, recovery: 40)))
     }
 }

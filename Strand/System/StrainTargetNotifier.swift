@@ -38,9 +38,12 @@ enum StrainTargetNotifier {
 
         /// Title + body for the nudge. `target` is the optimal-band low on the 0-21 coupled axis.
         /// NOOP's OWN wording — the feature is reimplemented behaviour, not copied copy.
-        static func copy(target: Int) -> (title: String, body: String) {
-            (String(localized: "Optimal strain reached"),
-             String(localized: "You've hit today's optimal strain target of \(target). Nice work — your recovery earned it."))
+        static func copy(target: Double, scale: EffortScale = .whoop) -> (title: String, body: String) {
+            // Worded on the scale the app shows, so the number matches Today's.
+            let shown = (scale == .whoop ? target : (target / UnitFormatter.effortScaleFactor).rounded())
+                .formatted(.number.precision(.fractionLength(0...1)).locale(AppLanguage.activeLocale))
+            return (String(localized: "Effort target reached"),
+                    String(localized: "You've reached today's Effort target of \(shown)."))
         }
     }
 
@@ -57,15 +60,16 @@ enum StrainTargetNotifier {
     /// the policy, so the caller can fire it freely each time the day history republishes. The persisted
     /// day marker advances only after an authorized post, so a notifications-denied day still notifies
     /// once they're re-enabled while the same day still shows the reached target (Android twin behaviour).
-    static func onDayUpdate(day: String, dayStrain21: Double?, target21: Int?, enabled: Bool) {
+    static func onDayUpdate(day: String, dayStrain21: Double?, target21: Double?, enabled: Bool) {
         let d = UserDefaults.standard
         guard StrainTargetPolicy.shouldNotify(enabled: enabled,
                                               dayStrain: dayStrain21,
-                                              target: target21.map(Double.init),
+                                              target: target21,
                                               lastNotifiedDay: d.string(forKey: lastDayKey),
                                               today: day) else { return }
         // Non-nil: shouldNotify above required a non-nil target before returning true.
-        let copy = StrainTargetPolicy.copy(target: target21!)
+        let copy = StrainTargetPolicy.copy(target: target21!, scale: UnitPrefs.resolveEffortScale(
+            UserDefaults.standard.string(forKey: UnitPrefs.effortScaleKey) ?? ""))
         let center = UNUserNotificationCenter.current()
         // Authorization is requested once via requestAuthorization() when the toggle is enabled; here we
         // only check status (no second system prompt) — the BatteryNotifier idiom.

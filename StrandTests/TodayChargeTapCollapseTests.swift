@@ -27,20 +27,20 @@ final class TodayChargeTapCollapseTests: XCTestCase {
     func testSyncedFromSummary_listsOnlySourcesWithData() {
         XCTAssertEqual(
             TodayView.syncedFromSummary(hasWhoop: true, hasApple: true, hasXiaomi: false),
-            "Synced from: WHOOP, Apple Watch")
+            "Synced from: WHOOP, Apple Health")
         XCTAssertEqual(
             TodayView.syncedFromSummary(hasWhoop: true, hasApple: false, hasXiaomi: false),
             "Synced from: WHOOP")
         XCTAssertEqual(
             TodayView.syncedFromSummary(hasWhoop: true, hasApple: true, hasXiaomi: true),
-            "Synced from: WHOOP, Apple Watch, Mi Band")
+            "Synced from: WHOOP, Apple Health, Mi Band")
     }
 
-    func testSyncedFromSummary_appleHealthReadsAsAppleWatch() {
-        // A watch-only user reads the device they know, not the framework: "Apple Watch", not "Apple Health".
+    func testSyncedFromSummary_appleHealthReadsAsAppleHealth() {
+        // Garmin and others write to Health too, so it is never called "Apple Watch".
         XCTAssertEqual(
             TodayView.syncedFromSummary(hasWhoop: false, hasApple: true, hasXiaomi: false),
-            "Synced from: Apple Watch")
+            "Synced from: Apple Health")
     }
 
     func testSyncedFromSummary_noSourcesIsHonest() {

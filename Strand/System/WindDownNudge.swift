@@ -16,7 +16,7 @@ enum WindDownNudge {
 
     // MARK: - Persisted settings (own keys; default OFF, opt-in like every automation)
 
-    private enum K {
+    enum K {
         static let enabled = "windDown.enabled"
         static let sleepNeed = "windDown.sleepNeedMinutes"   // default 8h
         static let lead = "windDown.leadMinutes"             // default 30m

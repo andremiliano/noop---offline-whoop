@@ -35,6 +35,7 @@ struct GlanceTrainingLoadCard: View {
     @State private var window: Window = .month
     @State private var selectedX: CGFloat?
     @State private var result: TrainingLoadEngine.Result?
+    @State private var explained = false
 
     /// Form within this of zero reads as balanced rather than fresh or fatigued.
     private static let balancedBand = 1.0
@@ -80,6 +81,17 @@ struct GlanceTrainingLoadCard: View {
                         .font(StrandFont.caption)
                         .foregroundStyle(StrandPalette.textTertiary)
                 }
+                // The explanation sits behind this, so the card stays short day to day.
+                Button { withAnimation(StrandMotion.fade) { explained.toggle() } } label: {
+                    Image(systemName: explained ? "info.circle.fill" : "info.circle")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -12)
+                .accessibilityLabel(Text("What fitness, fatigue and form mean"))
             }
             HStack(spacing: 0) {
                 stat(String(localized: "Fitness"), shown.fitness, StrandPalette.effortColor)
@@ -88,27 +100,30 @@ struct GlanceTrainingLoadCard: View {
             }
         }
         chart(rows)
-            .frame(height: 170)
+            .frame(height: 112)
         HStack(spacing: 6) {
             ForEach(Window.allCases) { w in
                 Button { withAnimation(.easeInOut(duration: 0.2)) { window = w } } label: {
                     Text(verbatim: w.label)
-                        .font(StrandFont.subhead.weight(.semibold))
+                        .font(StrandFont.caption.weight(.semibold))
                         .foregroundStyle(window == w ? StrandPalette.textPrimary : StrandPalette.textSecondary)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 5)
                         .background(Capsule().fill(window == w ? StrandPalette.surfaceOverlay : .clear))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(window == w ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(3)
         .background(Capsule().fill(StrandPalette.surfaceInset))
+        if explained {
         Text("Fitness is your average daily Effort over about six weeks; fatigue is the same over about a week. Form is fitness minus fatigue: above zero you are fresher than your training, below zero you are carrying fatigue from recent days.")
             .font(StrandFont.caption)
             .foregroundStyle(StrandPalette.textTertiary)
             .fixedSize(horizontal: false, vertical: true)
+            .transition(.opacity)
+        }
     }
 
     private func formWords(_ form: Double) -> String {

@@ -359,7 +359,7 @@ struct CoupledView: View {
             Text("OPTIMAL")
                 .font(StrandFont.overline).tracking(StrandFont.overlineTracking)
                 .foregroundStyle(StrandPalette.textSecondary)
-            Text(Self.optimalStrainRangeText(recovery: recovery))
+            Text(optimalBand.map { String(localized: "\(Int($0.lowerBound.rounded())) to \(Int($0.upperBound.rounded()))") } ?? "—")
                 .font(StrandFont.number(20))
                 .foregroundStyle(StrandPalette.chargeColor)
                 .lineLimit(1).minimumScaleFactor(0.6)
@@ -371,8 +371,11 @@ struct CoupledView: View {
     /// The optimal band's upper bound as a 0–1 fraction of the 0–21 axis, for the tube fill. 0 (empty) when
     /// recovery is unknown so the tube never fabricates a band.
     private var optimalUpperFraction: Double {
-        guard let band = Self.optimalStrainRange(recovery: recovery) else { return 0 }
-        return max(0, min(1, Double(band.upperBound) / 21))
+        max(0, min(1, (optimalBand?.upperBound ?? 0) / 21))
+    }
+
+    private var optimalBand: ClosedRange<Double>? {
+        EffortTarget.band(charge: recovery, scale: .whoop, day: todayKey, days: repo.days)
     }
 
     /// The heroStat idiom (WorkoutsView.swift:500–509): an UPPERCASE tracked overline over a big tinted
@@ -388,7 +391,7 @@ struct CoupledView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Active calories for the day from the stored whole-day estimate. Never fabricated, a day with no
+    /// Total calories (resting and active) for the day from the stored whole-day estimate. Never fabricated, a day with no
     /// estimate reads a dash.
     private var caloriesText: String {
         guard let k = day?.activeKcalEst else { return "—" }
@@ -470,18 +473,10 @@ struct CoupledView: View {
     }
 
     /// The night's need (minutes) for the slept-vs-needed read: the imported per-day figure when the
-    /// export carried one, else the shared ≥ 7.5h personal-mean floor (matches SleepView.sleepNeedMin).
+    /// export carried one, else the need the Sleep tab uses (`SleepModel.debtNeedMin`), so the two screens agree.
     private var sleepNeedForDay: Double {
         if let need = day.flatMap({ repo.importedSleep[$0.day]?.needMin }), need > 0 { return need }
-        return sleepNeedMin
-    }
-
-    /// The personal sleep need (minutes): the recent-mean total sleep, never below a 7.5h floor. Byte-for-byte
-    /// the same rule as SleepView.sleepNeedMin so the two screens agree.
-    private var sleepNeedMin: Double {
-        let banked = repo.days.compactMap { $0.totalSleepMin }.filter { $0 > 0 }
-        let mean = banked.isEmpty ? nil : banked.reduce(0, +) / Double(banked.count)
-        return Swift.max(450, mean ?? 450)   // 450 min = 7.5h
+        return SleepModel.debtNeedMin(days: repo.days)
     }
 
     /// Last night's bed → wake span, e.g. "23:41 – 07:23", from the day's bridged MAIN-night span
@@ -535,7 +530,7 @@ struct CoupledView: View {
     /// the open sheet folds nothing.
     private func chargeBreakdown() -> (drivers: [ChargeDriver], confidence: ScoreConfidence)? {
         guard let row = breakdownRow else { return nil }
-        guard let baselines = repo.chargeBaselines else { return nil }
+        guard let baselines = repo.chargeBaselines(forDay: row.day) else { return nil }
         return ChargeBreakdownWiring.breakdown(baselines: baselines, row: row, sleepPerfPercent: sleepPerformance)
     }
 
@@ -718,12 +713,6 @@ struct CoupledView: View {
         case 34..<67: return 10...14
         default:      return 4...10
         }
-    }
-
-    /// The optimal band as display text ("14 to 18" / "—"). Byte-identical formatting to Android.
-    static func optimalStrainRangeText(recovery: Double?) -> String {
-        guard let band = optimalStrainRange(recovery: recovery) else { return "—" }
-        return String(localized: "\(band.lowerBound) to \(band.upperBound)")
     }
 }
 

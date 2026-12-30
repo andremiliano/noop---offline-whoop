@@ -382,12 +382,12 @@ final class TodayExplainabilityTests: XCTestCase {
         XCTAssertFalse(TodayView.isWatchSource(nil, appleHealthSource: "apple-health"))
     }
 
-    func testTodayChipLabel_appleHealthSource_readsAppleWatch() {
-        // The audience knows the device, not the framework — a watch-sourced score reads "Apple Watch".
+    func testTodayChipLabel_appleHealthSource_readsAppleHealth() {
+        // A Garmin writes to Health too, so the label names Health, not a watch it cannot identify.
         XCTAssertEqual(
             TodayView.todayProvenanceChipLabel(rawSource: "apple-health", deviceId: "my-whoop",
                                                appleHealthSource: "apple-health"),
-            "Apple Watch")
+            "Apple Health")
     }
 
     func testTodayChipLabel_nonWatchSources_deferToSharedLabel() {
@@ -409,7 +409,7 @@ final class TodayExplainabilityTests: XCTestCase {
 
     func testTodayScoreProviderLabel_coversImportedAndRegisteredProviders() {
         XCTAssertEqual(TodayView.todayScoreProviderLabel(sourceId: "my-whoop", brand: "WHOOP"), "WHOOP")
-        XCTAssertEqual(TodayView.todayScoreProviderLabel(sourceId: "apple-health", brand: nil), "Apple Watch")
+        XCTAssertEqual(TodayView.todayScoreProviderLabel(sourceId: "apple-health", brand: nil), "Apple Health")
         XCTAssertEqual(TodayView.todayScoreProviderLabel(sourceId: "health-connect", brand: nil), "Health Connect")
         XCTAssertEqual(TodayView.todayScoreProviderLabel(sourceId: "oura-import", brand: nil), "Oura")
         XCTAssertEqual(TodayView.todayScoreProviderLabel(sourceId: "fitbit-import", brand: nil), "Fitbit")

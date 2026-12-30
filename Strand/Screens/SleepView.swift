@@ -138,7 +138,10 @@ struct SleepView: View {
 
     /// The analytical cards to render, in saved order minus the hidden set.
     private var sleepVisibleSections: [SleepSection] {
-        SleepLayoutPrefs.visibleOrder(orderRaw: sleepSectionOrderRaw, hiddenRaw: sleepHiddenSectionsRaw)
+        let order = SleepLayoutPrefs.visibleOrder(orderRaw: sleepSectionOrderRaw, hiddenRaw: sleepHiddenSectionsRaw)
+        // WHOOP look: the stage breakdown rows carry "vs typ" themselves, so the separate
+        // Stages-vs-typical card would print the same minutes twice.
+        return StrandPalette.isWhoop ? order.filter { $0 != .stagesVsTypical } : order
     }
 
     var body: some View {
@@ -558,6 +561,13 @@ struct SleepView: View {
                 .padding(.top, 8)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(String(localized: "Sleep performance \(Int(score.rounded())) of 100, \(sleepScoreWord(score))"))
+                // WHOOP look: the score's drivers under the ring. The model's metrics are last night's,
+                // so a navigated past night shows the ring alone rather than another night's figures.
+                if nightOffset == 0, StrandPalette.isWhoop {
+                    whoopSleepDrivers(model)
+                        .padding(.horizontal, 32)
+                        .padding(.top, 16)
+                }
             } else {
                 VStack(spacing: NoopMetrics.space1) {
                     CountUpText(
@@ -590,6 +600,41 @@ struct SleepView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// WHOOP-style driver rows under the Sleep ring: label, value, thin bar, whole-percent rounding.
+    private func whoopSleepDrivers(_ model: SleepModel) -> some View {
+        let rows: [(LocalizedStringKey, Double?)] = [
+            ("Hours vs Needed", model.hoursVsNeeded.latest),
+            ("Consistency", model.consistency.latest),
+            // The night's own efficiency, the same resolver the Stage Breakdown subtitle prints.
+            ("Efficiency", efficiencyPct(model.night)),
+        ]
+        return VStack(spacing: 12) {
+            ForEach(rows.indices, id: \.self) { i in
+                let value = rows[i].1
+                VStack(spacing: 5) {
+                    HStack {
+                        Text(rows[i].0)
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(Color.white.opacity(0.78))
+                        Spacer()
+                        Text(value.map { "\(Int($0.rounded()))%" } ?? "—")
+                            .font(StrandFont.captionNumber)
+                            .foregroundStyle(Color.white.opacity(0.96))
+                    }
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.14))
+                            Capsule().fill(StrandPalette.restColor)
+                                .frame(width: g.size.width * CGFloat(min(max((value ?? 0) / 100, 0), 1)))
+                        }
+                    }
+                    .frame(height: 4)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
     /// Fixed night-scene band behind Sleep scroll content — same ScreenScaffold.topBackground pattern
     /// as Home's sky. Tall enough for safe-area + hero; fades to surfaceBase before the first card.
     private var sleepNightTopBackground: some View {
@@ -618,6 +663,13 @@ struct SleepView: View {
         let wakeDay = Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval(night.session.endTs)))
         if repo.importedSleep[wakeDay]?.performancePct != nil { return "Whoop" }
         return repo.activeDeviceIsOura ? "Oura" : "On-device"
+    }
+
+    /// True when the times-card source badge would name something other than the hero badge.
+    private func footerSourceDiffersFromHero(_ night: Night) -> Bool {
+        let wakeDay = Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval(night.session.endTs)))
+        guard let imported = repo.importedSleep[wakeDay] else { return false }
+        return imported.performancePct == nil
     }
 
     // MARK: - Provenance for the displayed night (COMPONENT 4, spec 2026-06-20)
@@ -991,17 +1043,17 @@ struct SleepView: View {
             // peak, so the tallest spike is full height whatever its absolute size and heights do not
             // compare between nights. The strap calibrates no absolute magnitude, so naming the scale
             // is the honest axis label rather than a number. Twin of the Kotlin `MotionStrip` label.
-            Text("Move, relative to tonight")
-                .font(StrandFont.footnote)
-                .foregroundStyle(StrandPalette.textTertiary)
             if night.motionEpochs.count >= 2 {
+                Text("Move, relative to tonight")
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textTertiary)
                 MotionTrace(epochs: night.motionEpochs, height: 40, tint: StrandPalette.restColor)
                     .padding(.horizontal, 10)
             } else {
                 Text("No movement detail for this night")
                     .font(StrandFont.footnote)
                     .foregroundStyle(StrandPalette.textTertiary)
-                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(Text("No movement detail recorded for this night"))
             }
         }
@@ -1214,7 +1266,11 @@ struct SleepView: View {
         HStack(spacing: 10) {
             // C4 — provenance. Dynamic String into the badge slot, so wrap in "\()" (the
             // String vs LocalizedStringKey SwiftUI footgun) to show it verbatim, not as a lookup key.
-            SourceBadge("\(nightSource(night))", tint: StrandPalette.restColor)
+            // The hero already names the source; repeat it here only when the night's numbers come from
+            // somewhere else (a WHOOP import row without a score, so the hero names the device instead).
+            if footerSourceDiffersFromHero(night) {
+                SourceBadge("\(nightSource(night))", tint: StrandPalette.restColor)
+            }
             Spacer(minLength: 8)
             if mainSleepReasonText(night) != nil {
                 Button { showMainSleepWhy.toggle() } label: {
@@ -1472,13 +1528,12 @@ struct SleepView: View {
             // Selecting a stage tints the trace + washes the chart columns during that stage.
             SleepHRChart(nightHR: nightHR, intervals: smoothed, origin: origin, span: span, night: night,
                          selectedStage: selectedStage, timeFormatter: Self.stageAxisFormatter)
-                .frame(height: 124)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 2)
-            stageTimelineRow(.awake, minutes: s.awake, percent: stageSharePercent(.awake, s), intervals: smoothed, origin: origin, span: span)
-            stageTimelineRow(.rem,   minutes: s.rem,   percent: stageSharePercent(.rem, s), intervals: smoothed, origin: origin, span: span)
-            stageTimelineRow(.light, minutes: s.light, percent: stageSharePercent(.light, s), intervals: smoothed, origin: origin, span: span)
-            stageTimelineRow(.deep,  minutes: s.deep,  percent: stageSharePercent(.deep, s), intervals: smoothed, origin: origin, span: span)
+            stageTimelineRow(.awake, minutes: s.awake, percent: stageSharePercent(.awake, s), typical: nil, intervals: smoothed, origin: origin, span: span)
+            stageTimelineRow(.rem,   minutes: s.rem,   percent: stageSharePercent(.rem, s), typical: StrandPalette.isWhoop ? stageTypical(.rem)?.mean : nil, intervals: smoothed, origin: origin, span: span)
+            stageTimelineRow(.light, minutes: s.light, percent: stageSharePercent(.light, s), typical: StrandPalette.isWhoop ? stageTypical(.light)?.mean : nil, intervals: smoothed, origin: origin, span: span)
+            stageTimelineRow(.deep,  minutes: s.deep,  percent: stageSharePercent(.deep, s), typical: StrandPalette.isWhoop ? stageTypical(.deep)?.mean : nil, intervals: smoothed, origin: origin, span: span)
             // onset · midpoint · wake clock labels, aligned with the rows' inner strips.
             HStack {
                 Text(Self.stageAxisFormatter.string(from: night.onsetDate))
@@ -1622,7 +1677,7 @@ struct SleepView: View {
     /// night-long track with solid segments where the stage occurred. Tap toggles the highlight:
     /// the selected row keeps its colour + gains a border while every other row's segments grey out.
     @ViewBuilder
-    private func stageTimelineRow(_ stage: SleepStage, minutes: Double, percent: Int,
+    private func stageTimelineRow(_ stage: SleepStage, minutes: Double, percent: Int, typical: Double? = nil,
                                   intervals: [SleepInterval], origin: TimeInterval, span: TimeInterval) -> some View {
         let color = StrandPalette.sleepStageColor(stage)
         let isSelected = selectedStage == stage
@@ -1640,6 +1695,14 @@ struct SleepView: View {
                 Text(durationText(minutes))
                     .font(StrandFont.captionNumber)
                     .foregroundStyle(StrandPalette.textPrimary)
+                // WHOOP look: tonight against the 30-day mean, in the row (the separate card is hidden).
+                // Whole minutes first, so a sub-minute gap never prints as "−0m"; a zero gap prints nothing.
+                if let typical, typical > 0, (minutes - typical).rounded() != 0 {
+                    let diff = (minutes - typical).rounded()
+                    Text("\(diff >= 0 ? "+" : "−")\(durationText(abs(diff))) vs typ")
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(diff >= 0 ? StrandPalette.statusPositive : StrandPalette.statusWarning)
+                }
             }
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
@@ -2107,12 +2170,7 @@ struct SleepView: View {
 
     /// Efficiency in percent. Prefer the stored session value, else asleep / time-in-bed.
     private func efficiencyPct(_ night: Night) -> Double? {
-        if let stored = night.session.efficiency ?? repo.today?.efficiency {
-            return stored <= 1.0 ? stored * 100 : stored
-        }
-        let bed = night.timeInBed
-        guard bed > 0 else { return nil }
-        return Swift.min(100, night.stages.asleep / bed * 100)
+        night.efficiencyPct(todayEfficiency: repo.today?.efficiency)
     }
 
     private func durationText(_ minutes: Double) -> String {
@@ -2516,24 +2574,27 @@ struct SleepMarkCard: View {
     @State private var lastMark: SleepMark?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            SectionHeader("Sleep marks", overline: "Tap to log")
-            NoopCard(tint: StrandPalette.restColor) {
-                VStack(alignment: .leading, spacing: NoopMetrics.cardInnerSpacing) {
-                    Text("Tap when you're heading to bed or when you wake. Each tap is logged with the time. It doesn't change tonight's detected sleep.")
-                        .font(StrandFont.footnote)
+        // Compact: one card, an overline and the two buttons. The full explanation is the
+        // buttons' accessibility hint; the confirmation line below says what a tap did.
+        NoopCard(tint: StrandPalette.restColor) {
+                VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                    Text("Sleep marks")
+                        .textCase(.uppercase)
+                        .font(StrandFont.overline)
+                        .tracking(StrandFont.overlineTracking)
                         .foregroundStyle(StrandPalette.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: NoopMetrics.gap) {
                         // Routed through the unified NoopButton system so the two marks sit identically
                         // (sentence-case label, leading icon at 8pt, controlHeight=48, no glow).
                         NoopButton("Going to sleep", systemImage: "moon.zzz.fill",
                                    kind: .secondary, fullWidth: true) { logMark(.bedtime) }
                             .accessibilityLabel("Log going to sleep")
+                            .accessibilityHint("Tap when you're heading to bed or when you wake. Each tap is logged with the time. It doesn't change tonight's detected sleep.")
 
                         NoopButton("I'm awake", systemImage: "sun.max.fill",
                                    kind: .secondary, fullWidth: true) { logMark(.wake) }
                             .accessibilityLabel("Log waking up")
+                            .accessibilityHint("Tap when you're heading to bed or when you wake. Each tap is logged with the time. It doesn't change tonight's detected sleep.")
                     }
                     if let lastMark {
                         Text(lastMark.confirmation)
@@ -2543,7 +2604,6 @@ struct SleepMarkCard: View {
                             .accessibilityLabel(lastMark.confirmation)
                     }
                 }
-            }
         }
         // A success haptic lands when a new mark is captured (value-driven, not per-tap), matching the
         // app's sparse tactile vocabulary. No-op on macOS.

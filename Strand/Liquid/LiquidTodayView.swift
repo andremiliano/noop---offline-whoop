@@ -88,6 +88,20 @@ struct LiquidTodayView: View {
     // cheap heart-rate fingerprint and memoises, so the widget, this shell and the other Today view all
     // share one computation rather than scoring the day three times.
     @State private var hostedStressHours: [DaytimeStress.HourPoint] = []
+    /// The night that ended on a past selected day (nil on today, which shows `hostedSleepModel.night`).
+    @State private var hostedPastNight: Night? = nil
+    /// Minutes worn on a past selected day (today's come from `todayLive`).
+    @State private var pastWornMinutes: Int?
+    /// A newly chosen day's night and stress curve are still loading: their cards hold their places, or the
+    /// page rearranged itself three times in the second after every tap.
+    @State private var loadingNight = false
+    @State private var loadingStress = false
+    /// The Rest series from the last load, so a new day's Rest changes with its Charge and Effort.
+    @State private var cachedRestSeries: [(day: String, value: Double)] = []
+    /// Today's moving figures, read every 15 s while Today shows today and the app is in front.
+    // Held, not observed: a tick would otherwise rebuild all of Today. Only `TodayLiveReader` leaves observe it.
+    @State private var todayLive = TodayLive.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var hostedStressActivityMaskedHours = 0
 
     // sheets / expanders
@@ -142,8 +156,6 @@ struct LiquidTodayView: View {
     /// the screen kept showing the previous day until some unrelated refresh.
     @State private var loadedLogicalDayKey = Repository.logicalDayKey(Date())
     @State private var showDayPicker = false
-    @State private var heartRateCardFrame: CGRect = .null
-    private static let daySwipeSpace = "liquidTodayDaySwipeSpace"
 
     // PERF: the body was rescanning repo.days (599 days) ~23× per pass for displayDay and ~3× for
     // readiness on EVERY re-render (every HR notify, every canvas frame that invalidates, every scroll).
@@ -182,6 +194,9 @@ struct LiquidTodayView: View {
     /// Measured width of the trailing header-control cluster, feeding the day title's fade mask. Seeded
     /// with the design-system default so the first frame is not laid out against a reserve of zero.
     @State private var headerControlsWidth = NoopMetrics.headerControlReserveWidth
+    /// The narrowest the header buttons have measured, i.e. without the sync capsule expanded. The day
+    /// stepper sits beside this width, so its arrows do not move under a finger when the capsule opens.
+    @State private var restingControlsWidth: CGFloat = .infinity
 
     /// Mock Vitality purple (#9b7bff) has no exact StrandPalette token in this theme.
     private let liquidPurple = Color(.sRGB, red: 0x9b / 255, green: 0x7b / 255, blue: 0xff / 255, opacity: 1)
@@ -206,12 +221,17 @@ struct LiquidTodayView: View {
     /// Custom background image (#custom-background): when active it overrides the sky in the backdrop below.
     @ObservedObject private var backgroundStore = BackgroundImageStore.shared
 
-    // MARK: - Day navigation (ported from classic Today: swipe + calendar, day-keyed reads)
+    // MARK: - Day navigation (arrows + calendar, day-keyed reads)
 
     /// The logical day the selector resolves to (offset 0 = today's logical day, rolls at 04:00).
     private var selectedLogicalDay: Date {
         let base = Repository.logicalDay(Date())
         return Calendar.current.date(byAdding: .day, value: -selectedDayOffset, to: base) ?? base
+    }
+    /// The last second of a past selected day, for reads that run "from midnight to now".
+    private var selectedDayEnd: Date {
+        let start = Calendar.current.startOfDay(for: selectedLogicalDay)
+        return (Calendar.current.date(byAdding: .day, value: 1, to: start) ?? start).addingTimeInterval(-1)
     }
     /// The day key the day-scoped read-outs key on. At offset 0 follows repo.today?.day.
     private var selectedDayKey: String {
@@ -295,20 +315,19 @@ struct LiquidTodayView: View {
             }
         )
     }
-    /// Horizontal swipe between days (right = older, left = newer — `TodayView.daySwipeDelta`, #2378),
-    /// clamped to [today, earliest].
-    private var daySwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .named(Self.daySwipeSpace))
-            .onEnded { value in
-                guard !heartRateCardFrame.contains(value.startLocation) else { return }
-                let dx = value.translation.width, dy = value.translation.height
-                guard abs(dx) > abs(dy) * 1.5, abs(dx) > 50 else { return }
-                let delta = TodayView.daySwipeDelta(dx: dx)
-                let next = Self.clampedDayOffset(current: selectedDayOffset, delta: delta,
-                                                 maxOffset: earliestDayOffset)
-                guard next != selectedDayOffset else { return }
-                withAnimation(StrandMotion.interactive) { selectedDayOffset = next }
-            }
+    /// Moves one day: +1 older, -1 newer, clamped to [today, earliest]. The arrows are the only step:
+    /// a page-wide swipe used to change the day too, and fired on drags the wearer meant for something else.
+    private func stepDay(_ delta: Int) {
+        let next = Self.clampedDayOffset(current: selectedDayOffset, delta: delta, maxOffset: earliestDayOffset)
+        guard next != selectedDayOffset else { return }
+        // Not animated: the rings count to the new day by themselves, and the title blended two names.
+        selectedDayOffset = next
+    }
+
+    /// The days the calendar offers: the same bounds the arrows stop at.
+    static func dayPickerRange(anchorLogicalDay: Date, maxOffset: Int) -> ClosedRange<Date> {
+        let earliest = Calendar.current.date(byAdding: .day, value: -max(0, maxOffset), to: anchorLogicalDay)
+        return Calendar.current.startOfDay(for: earliest ?? anchorLogicalDay)...anchorLogicalDay
     }
 
     static func clampedDayOffset(current: Int, delta: Int, maxOffset: Int) -> Int {
@@ -372,6 +391,9 @@ struct LiquidTodayView: View {
                     // pinned above the reorderable block so an active manual workout is immediately visible
                     // and taps straight through to Live. Renders nothing when no workout is active.
                     ActiveWorkoutIndicatorSection()
+                    // A workout NOOP added by itself, until the wearer has looked at it. Above everything that
+                    // scrolls, and whatever day is shown, since it names its own time.
+                    AutoWorkoutCard()
                     // #today-layout (parity with Android): every Today section — the Charge/Effort/Rest hero
                     // and Start-session included — renders in the user's saved order. Reorder via the Arrange
                     // sheet (the header's up/down button; native drag rows); the order persists under the
@@ -411,9 +433,9 @@ struct LiquidTodayView: View {
                     if !glance {
                         dataSourcesSection
                     }
-                    // A workout NOOP suggested stays here until it is answered (saved, dismissed, or matched to the
-                    // Apple Watch): closing its sheet does not lose it. Renders nothing when none is waiting.
-                    PendingWorkoutRow()
+                    // Body Age at the foot of Today in the classic layout (Glance places it under Training
+                    // Load); tap opens it in place. Renders nothing until a Body Age has been stored.
+                    if !glance && selectedDayOffset == 0 { GlanceBodyAgeRow() }
                     Color.clear.frame(height: 90) // floating tab-bar clearance
                 }
                 .padding(.horizontal, NoopMetrics.screenHPadding)
@@ -457,7 +479,8 @@ struct LiquidTodayView: View {
                 }
                 // Day-cycle scene (#698): the sky only paints when the toggle is ON AND no custom image is
                 // active; off = the plain surfaceBase canvas above (parity with Android + classic TodayView).
-                else if showDayCycleBackground {
+                // The WHOOP-like look keeps its flat near-black canvas: no sky behind its rings.
+                else if showDayCycleBackground && !StrandPalette.isWhoop {
                     // Reduce-motion (and low-power) users get the same sky posed still — no twinkle/breath.
                     // Also static until the first data load settles, so launch isn't fighting a live sky too.
                     // "Sky behind cards" (opt-in): fill the whole backdrop with a softer settle so the sky
@@ -474,18 +497,22 @@ struct LiquidTodayView: View {
             }
             .ignoresSafeArea()
         }
-        .coordinateSpace(name: Self.daySwipeSpace)
-        .onPreferenceChange(LiquidHeartRateCardFrameKey.self) { heartRateCardFrame = $0 }
-        // Swipe left/right to change DAYS (WHOOP-style). Tab-swipe is disabled on Today in RootTabView so
-        // this owns the horizontal gesture here.
-        .simultaneousGesture(daySwipeGesture)
-        // A light tick when the day changes (swipe or calendar pick) — the WHOOP-style day nav should
+        // A light tick when the day changes (arrow or calendar pick) — the WHOOP-style day nav should
         // feel physical ("every tiny little thing").
         .liquidSelectionHaptic(trigger: selectedDayOffset)
         // A firm tick when the pull passes the release threshold (the custom liquid refresh).
         .liquidMediumHaptic(trigger: pullHaptic)
         // hydrationSeq joins the id so logging a drink re-reads the card immediately, the same trigger set
         // classic TodayView's reloadHydration() uses.
+        // A different day: drop the last day's own curve, night and wear time at once rather than show them
+        // under the new day's title until its load finishes.
+        .onChangeCompat(of: selectedDayOffset) { _ in
+            hostedStressHours = []
+            hostedPastNight = nil
+            pastWornMinutes = nil
+            loadingNight = glance
+            loadingStress = glance
+        }
         .task(id: "\(repo.refreshSeq)-\(selectedDayOffset)-\(repo.hydrationSeq)-\(hydrationEnabled)-\(dayCycleModeRaw)-\(glance)") {
             DashboardCardPrefs.migrateLegacyStepsAverage()
             await load()
@@ -529,6 +556,14 @@ struct LiquidTodayView: View {
         #endif
         #if os(iOS)
         // Scroll-to-top on an at-root Today re-tap (#198 follow-up); iOS-only — the tab shell is the only driver.
+        // Today's moving figures: only while today is shown and the app is in front; cancelled otherwise.
+        .task(id: selectedDayOffset == 0 && scenePhase == .active) {
+            guard selectedDayOffset == 0, scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await todayLive.tick(repo: repo)
+                try? await Task.sleep(nanoseconds: TodayLive.interval)
+            }
+        }
         .onChange(of: scrollToTopSignal) { _, _ in
             withAnimation(.easeOut(duration: 0.35)) { proxy.scrollTo(Self.topAnchorID, anchor: .top) }
         }
@@ -592,38 +627,16 @@ struct LiquidTodayView: View {
     private var scene: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                Button { showDayPicker = true } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(dayTitle)
-                            .font(StrandFont.rounded(28))
-                            .foregroundStyle(StrandPalette.textPrimary)
-                            .shadow(color: .black.opacity(0.4), radius: 10, y: 1)
-                        Text(dateLine)
-                            .font(StrandFont.caption)
-                            .foregroundStyle(StrandPalette.textSecondary)
-                            .shadow(color: .black.opacity(0.35), radius: 8, y: 1)
-                    }
-                    .contentShape(Rectangle())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(dayTitle). Tap to pick a day, swipe to change day.")
-                .popover(isPresented: $showDayPicker) {
-                    DatePicker("", selection: dayPickerBinding, in: ...Repository.logicalDay(Date()),
-                               displayedComponents: [.date])
-                        .datePickerStyle(.graphical)
-                        .labelsHidden()
-                        .padding(12)
-                        .frame(minWidth: 320, minHeight: 360)
-                        .liquidPopoverAdaptation()
-                }
+                dayStepper
+                    .padding(.trailing, min(restingControlsWidth, headerControlsWidth) + NoopMetrics.space1)
                 // Long names fade beneath the trailing controls while an expanded transient control
                 // participates in layout and pushes its preceding siblings left. The reserve is the
                 // cluster's MEASURED width, not a constant: a constant is only ever right for the exact
                 // set of controls it was written against, and this row has already gained one (Customize,
                 // #1207) since. Measuring also means the fade tracks the sync capsule as it expands,
                 // which is the push-left behaviour rather than a separate approximation of it.
-                .headerTrailingControlFadeMask(reserving: headerControlsWidth)
+                .headerTrailingControlFadeMask(
+                    reserving: headerControlsWidth > restingControlsWidth + 1 ? headerControlsWidth : 0)
                 HStack(spacing: headerClusterSpacing) {
                     // Profile pic (the one set in Settings) → opens Settings, matching the classic Today.
                     Button { showSettings = true } label: {
@@ -673,6 +686,7 @@ struct LiquidTodayView: View {
                 // Ignore sub-point churn so a rounding wobble cannot re-render the mask every frame.
                 guard measured > 0, abs(measured - headerControlsWidth) > 0.5 else { return }
                 headerControlsWidth = measured
+                restingControlsWidth = min(restingControlsWidth, measured)
             }
             // Subtle NOOP wordmark in the sky between header and hero. Perfectly centred (a letter row has
             // no trailing tracking gap the way `Text(...).tracking()` does), with a tap easter egg.
@@ -683,6 +697,60 @@ struct LiquidTodayView: View {
                 .padding(.top, 30)
                 .padding(.bottom, 10)
         }
+    }
+
+    /// ‹ Today ›: the arrows step one day and dim at either end; the day between them opens the calendar.
+    /// The middle has a fixed width, so the arrows stay put whatever the day is called.
+    private var dayStepper: some View {
+        HStack(spacing: 0) {
+            dayArrow("chevron.left", label: "Previous day", delta: 1, enabled: selectedDayOffset < earliestDayOffset)
+            Button { showDayPicker = true } label: {
+                VStack(spacing: 1) {
+                    Text(dayTitle)
+                        .font(StrandFont.rounded(22))
+                        .foregroundStyle(StrandPalette.textPrimary)
+                        .shadow(color: .black.opacity(0.4), radius: 10, y: 1)
+                    Text(dateLine)
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .shadow(color: .black.opacity(0.35), radius: 8, y: 1)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: 132, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(dayTitle), \(dateLine). Tap to pick a day.")
+            .popover(isPresented: $showDayPicker) {
+                DatePicker("", selection: dayPickerBinding,
+                           in: Self.dayPickerRange(anchorLogicalDay: Repository.logicalDay(Date()),
+                                                   maxOffset: earliestDayOffset),
+                           displayedComponents: [.date])
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .padding(12)
+                    .frame(minWidth: 320, minHeight: 360)
+                    .liquidPopoverAdaptation()
+            }
+            dayArrow("chevron.right", label: "Next day", delta: -1, enabled: selectedDayOffset > 0)
+        }
+        // The chevron, not its touch area, lines up with the cards' left edge.
+        .padding(.leading, -NoopMetrics.space2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func dayArrow(_ symbol: String, label: LocalizedStringKey, delta: Int, enabled: Bool) -> some View {
+        Button { stepDay(delta) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(enabled ? StrandPalette.textPrimary : StrandPalette.textTertiary.opacity(0.4))
+                .frame(width: 36, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
     }
 
     /// One-tap Live Session start (silent guardian, beta) — sits directly under the hero scores, the
@@ -738,7 +806,8 @@ struct LiquidTodayView: View {
             HeroScoreCell(label: String(localized: "Charge"), score: chargeDisplay.pct,
                           tint: chargeDisplay.pct.map { StrandPalette.recoveryColor($0) } ?? StrandPalette.chargeColor,
                           animated: dataLoaded, onGuide: { guideSection = .charge },
-                          detailRoute: .metric(HeroRingMetric.charge),
+                          detailRoute: .metric(HeroRingMetric.charge), revealIndex: 0,
+                          suffix: StrandPalette.isWhoop ? "%" : "",
                           simple: glance,
                           scoreRoute: glance ? .charge : nil)
             // #45: the hero Effort must honour the user's Effort scale like every other Effort read-out.
@@ -751,13 +820,14 @@ struct LiquidTodayView: View {
                           onGuide: { guideSection = .effort },
                           maxValue: effortScale == .whoop ? 21 : 100,
                           decimals: effortScale == .whoop ? 1 : 0,
-                          detailRoute: .metric(HeroRingMetric.effort),
+                          detailRoute: .metric(HeroRingMetric.effort), revealIndex: 1,
                           simple: glance,
                           scoreRoute: glance ? .effort : nil,
                           targetBand: glance && selectedDayOffset == 0 ? effortTargetBand : nil)
             HeroScoreCell(label: String(localized: "Rest"), score: restScore, tint: StrandPalette.restColor,
                           animated: dataLoaded, onGuide: { guideSection = .rest },
-                          detailRoute: .metric(HeroRingMetric.rest),
+                          detailRoute: .metric(HeroRingMetric.rest), revealIndex: 2,
+                          suffix: StrandPalette.isWhoop ? "%" : "",
                           simple: glance,
                           scoreRoute: glance ? .rest : nil)
                 .overlay(alignment: .top) {
@@ -777,8 +847,8 @@ struct LiquidTodayView: View {
     // MARK: - Glance (#2463)
 
     /// Glance's Today: one score card, then the day's stress, the Health Monitor, training load and the
-    /// day's timeline. A past day keeps the score card, the classic vitals and that day's timeline, since
-    /// the stress curve and the Health Monitor describe now rather than a chosen day.
+    /// day's timeline. A past day keeps the score card, then its own steps, calories, stress, the night
+    /// that ended on it, its vitals and timeline; the Health Monitor describes now, so it stays on today.
     @ViewBuilder private var glanceSections: some View {
         let tonight = selectedDayOffset == 0 ? glanceTonight : nil
         GlanceScoreCard(synthesis: chargeDisplay.calibrationDetail ?? synthLine, note: glanceNote,
@@ -786,34 +856,59 @@ struct LiquidTodayView: View {
                         effort: heroEffortDisplay, band: effortTargetBand, scale: effortScale,
                         showsTarget: selectedDayOffset == 0, cardOpacity: cardOpacity) { heroRings }
         if selectedDayOffset == 0 {
+            // Whether data is arriving and being saved, not only whether the strap is connected.
+            TodayLiveReader(live: todayLive) { GlanceLinkStatus(newestSavedTs: $0.newestSavedTs) }
+            // One-tap ways into Health, Stress, Workouts, Insights and Explore, right under the scores.
+            GlanceShortcuts()
             GlanceGettingStartedCard(chargeCalibratingNights: {
                 if case .calibrating(let n) = chargeDisplay { return n }
                 return nil
             }(), historyDays: repo.days.count)
             GlanceSectionTitle(title: String(localized: "Stress"))
-            GlanceStressCard(hours: hostedStressHours)
+            GlanceStressCard(hours: hostedStressHours, loading: loadingStress, nightlyScore: stress)
             if glanceExperimental {
                 GlanceEnergyCard(result: glanceEnergy)
             }
             GlanceSectionTitle(title: String(localized: "Health Monitor"))
-            GlanceHealthMonitor(sleepMinutes: displayDay?.totalSleepMin, dayKey: selectedDayKey,
-                                steps: stepCount,
-                                stepsRoute: .metricSourced(key: stepsDetailKey, source: stepsDetailSource))
-            if let tonight {
-                GlanceSectionTitle(title: String(localized: "Tonight"))
-                GlanceTonightCard(plan: tonight)
+            TodayLiveReader(live: todayLive) { live in
+                GlanceHealthMonitor(sleepMinutes: displayDay?.totalSleepMin, dayKey: selectedDayKey,
+                                    steps: stepCount(ticks: live.stepTicks(on: Date())),
+                                    stepsRoute: .metricSourced(key: stepsDetailKey, source: stepsDetailSource),
+                                    wornMinutes: live.wornMinutes(on: Date()))
             }
             if let model = hostedSleepModel {
-                // The same test `SleepModel.consistencySeries` uses to pick WHOOP's figure over NOOP's.
-                let imported = repo.days.last.map { repo.importedSleep[$0.day]?.consistencyPct != nil } ?? false
-                GlanceSleepConsistencyRow(metric: model.consistency, isImported: imported)
+                // Last night as the Sleep tab states it, with its hypnogram; tonight is one slim row under it.
+                GlanceSectionTitle(title: String(localized: "Last night"))
+                GlanceLastNightCard(model: model)
             }
+            if let tonight { GlanceTonightCard(plan: tonight) }
             GlanceChargeLinksCard()
         } else {
+            // A past day keeps its own main figures: steps and calories, its stress, the night that ended
+            // on it and its vitals.
+            GlanceSectionTitle(title: String(localized: "The day"))
+            GlanceDayTotals(dayKey: selectedDayKey, steps: stepCount,
+                            stepsRoute: .metricSourced(key: stepsDetailKey, source: stepsDetailSource),
+                            calories: caloriesCount, caloriesAreTotal: displayDay?.activeKcalEst != nil,
+                            wornMinutes: pastWornMinutes)
+            if hostedStressHours.contains(where: { $0.level != nil }) || (loadingStress && displayDay != nil) {
+                GlanceSectionTitle(title: String(localized: "Stress"))
+                GlanceStressCard(hours: hostedStressHours, loading: loadingStress)
+            }
+            if let model = hostedSleepModel, let night = hostedPastNight {
+                GlanceSectionTitle(title: String(localized: "That night"))
+                GlanceLastNightCard(model: model, pastNight: night)
+            } else if loadingNight, !isPastDayWithoutNight {
+                GlanceSectionTitle(title: String(localized: "That night"))
+                NoopPanelSurface(cornerRadius: NoopMetrics.cardRadius)
+                    .frame(height: 236)
+                    .accessibilityHidden(true)
+            }
             recoveryVitalsSection
         }
         GlanceSectionTitle(title: String(localized: "Training Load"))
         GlanceTrainingLoadCard(days: repo.days)
+        if selectedDayOffset == 0 { GlanceBodyAgeRow() }
 
         GlanceSectionTitle(title: String(localized: "Timeline"))
         GlanceTimeline(workouts: workouts, scale: effortScale,
@@ -821,7 +916,6 @@ struct LiquidTodayView: View {
                        restScore: restScore)
         if selectedDayOffset == 0 {
             JournalReminderCard()
-            GlanceBodyAgeRow()
             GlanceBatteryCard()
         }
     }
@@ -840,10 +934,7 @@ struct LiquidTodayView: View {
     /// is set, else at the usual wake time. Read once per render and handed to both the plan row and the
     /// Tonight card, so the two cannot resolve "now" a moment apart.
     private var glanceTonight: TonightPlan.Plan? {
-        TonightPlan.plan(ledger: hostedSleepModel?.sleepDebtLedger,
-                         wakeMinutes: WindDownNudge.isEnabled ? { WindDownNudge.wakeMinutes(forWeekday: $0) } : nil,
-                         usualWake: TonightPlan.usualWakeMinutes(repo.sleeps.map { ($0.startTs, $0.endTs) }),
-                         now: Date())
+        TonightPlan.current(ledger: hostedSleepModel?.sleepDebtLedger, repo: repo)
     }
 
     /// The day's plan: the Effort to aim for and tonight's sleep. The range and times are the values the
@@ -874,8 +965,17 @@ struct LiquidTodayView: View {
     /// The line under Glance's synthesis: why calibration is not moving, else the calm-day Effort note —
     /// the same two lines the classic synthesis card carries.
     private var glanceNote: String? {
-        chargeDisplay.calibrationReason(dayKeys: repo.days.map(\.day), nightlyHrv: repo.days.map(\.avgHrv),
-                                        today: Repository.logicalDayKey(Date())) ?? effortZeroNote
+        // A carried Charge says whose night it is, as the classic hero does.
+        if case .carried(_, let caption) = chargeDisplay { return caption }
+        return chargeDisplay.calibrationReason(dayKeys: repo.days.map(\.day), nightlyHrv: repo.days.map(\.avgHrv),
+                                               today: Repository.logicalDayKey(Date())) ?? effortZeroNote
+    }
+
+    /// The day a carried Charge came from, once it is too old to base today's advice on.
+    private var staleChargeDay: String? {
+        guard case .carried = chargeDisplay, let day = cachedChargeBreakdownRow?.day,
+              TodayView.isCarryStale(priorDayKey: day, todayKey: Repository.logicalDayKey(Date())) else { return nil }
+        return day
     }
 
     /// The score page for `route`, built from the state the rings read so a page and its ring agree.
@@ -908,7 +1008,8 @@ struct LiquidTodayView: View {
 
     /// Today's Effort target band on the wearer's scale, from the same Charge the hero shows.
     private var effortTargetBand: ClosedRange<Double>? {
-        EffortTarget.band(charge: chargeDisplay.pct, scale: effortScale)
+        staleChargeDay == nil ? EffortTarget.band(charge: chargeDisplay.pct, scale: effortScale,
+                                                      day: Repository.logicalDayKey(Date()), days: repo.days) : nil
     }
 
     // MARK: - Heart rate
@@ -929,12 +1030,6 @@ struct LiquidTodayView: View {
             }
             .buttonStyle(LiquidPressStyle())
             .accessibilityHint("Opens the full-day heart rate timeline")
-            .background {
-                GeometryReader { geometry in
-                    Color.clear.preference(key: LiquidHeartRateCardFrameKey.self,
-                                           value: geometry.frame(in: .named(Self.daySwipeSpace)))
-                }
-            }
         }
     }
 
@@ -1018,7 +1113,7 @@ struct LiquidTodayView: View {
                     } else {
                         // The honest blank: only waking hours score and an hour needs enough heart
                         // rate, so early morning is empty by construction rather than by failure.
-                        Text("Calibrating")
+                        Text("Today's line fills in between 06:00 and 22:00.")
                             .font(StrandFont.subhead)
                             .foregroundStyle(StrandPalette.textTertiary)
                             .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
@@ -1183,16 +1278,17 @@ struct LiquidTodayView: View {
                      value: intText(vitality), tint: liquidPurple, frac: frac(vitality))
         case .hrv:
             cardLink(.metric("hrv"), title: card.title, sub: card.subtitle,
-                     value: unitText(displayDay?.avgHrv, card.unit), tint: StrandPalette.metricCyan,
-                     frac: fracOver(displayDay?.avgHrv, 120))
+                     value: unitText(displayDay?.avgHrv ?? hrvDay?.avgHrv, card.unit), tint: StrandPalette.metricCyan,
+                     frac: fracOver(displayDay?.avgHrv ?? hrvDay?.avgHrv, 120))
         case .restingHr:
             cardLink(.metric("rhr"), title: card.title, sub: card.subtitle,
-                     value: unitText(displayDay?.restingHr.map(Double.init), card.unit),
-                     tint: StrandPalette.metricRose, frac: fracOver(displayDay?.restingHr.map(Double.init), 100))
+                     value: unitText((displayDay?.restingHr ?? restingHrDay?.restingHr).map(Double.init), card.unit),
+                     tint: StrandPalette.metricRose,
+                     frac: fracOver((displayDay?.restingHr ?? restingHrDay?.restingHr).map(Double.init), 100))
         case .respiratory:
             cardLink(.metric("resp_rate"), title: card.title, sub: card.subtitle,
-                     value: unitText(displayDay?.respRateBpm, card.unit, decimals: 1),
-                     tint: StrandPalette.accent, frac: fracOver(displayDay?.respRateBpm, 24))
+                     value: unitText(displayDay?.respRateBpm ?? vitalsDay?.respRateBpm, card.unit, decimals: 1),
+                     tint: StrandPalette.accent, frac: fracOver(displayDay?.respRateBpm ?? vitalsDay?.respRateBpm, 24))
         case .steps:
             // Route by the EXACT (key, source) the tile chose to display — measured my-whoop, imported
             // apple-health, or the my-whoop estimate — NOT by bare key (bare "steps" resolves to
@@ -1249,8 +1345,9 @@ struct LiquidTodayView: View {
         case .calories:
             // #616: show the resolved imported-first value and route to the matching detail source, like
             // the Steps card — was a "–" placeholder wired to the imported-only detail.
-            cardLink(.metricSourced(key: caloriesDetailKey, source: caloriesDetailSource), title: card.title, sub: card.subtitle,
-                     value: intText(caloriesCount), tint: StrandPalette.metricAmber, frac: fracOver(caloriesCount, 800))
+            cardLink(.metricSourced(key: caloriesDetailKey, source: caloriesDetailSource), title: card.title,
+                     sub: displayDay?.activeKcalEst != nil ? String(localized: "Resting and active") : card.subtitle,
+                     value: intText(caloriesCount), tint: StrandPalette.metricAmber, frac: fracOver(caloriesCount, 3000))
         case .sleep:
             cardLink(.sleep, title: card.title, sub: card.subtitle,
                      value: sleepText, tint: StrandPalette.restColor, frac: fracOver(displayDay?.totalSleepMin, 480))
@@ -1407,7 +1504,7 @@ struct LiquidTodayView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        if synthesisExpanded {
+                        if synthesisExpanded, !isPastDayWithoutNight {
                             Text(LocalizedStringKey(readiness.summary)).font(StrandFont.caption)
                                 .foregroundStyle(StrandPalette.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1446,7 +1543,7 @@ struct LiquidTodayView: View {
                          StrandPalette.metricCyan, fracOver(hrv, 120), route: .metric("hrv"))
                 vitalRow(String(localized: "Resting heart rate"), unitText(rhr, "bpm"),
                          StrandPalette.metricRose, fracOver(rhr, 100), route: .metric("rhr"))
-                vitalRow(String(localized: "Breaths per minute"), unitText(resp, "rpm", decimals: 1),
+                vitalRow(String(localized: "Breaths per minute"), unitText(resp, String(localized: "rpm"), decimals: 1),
                          StrandPalette.accent, fracOver(resp, 24), route: .metric("resp_rate"))
             }
         }
@@ -1567,7 +1664,11 @@ struct LiquidTodayView: View {
             // hero are the same number, so a carry that reached only one of them would put two answers for
             // Charge on one screen. (#543: one prior row feeds every recovery-derived read-out.) Strain below
             // stays raw, matching the Effort hero, which correctly does not carry.
-            ktile(String(localized: "Recovery"), icon: keyMetricIcon(metric), intText(chargeDisplay.pct), "%", StrandPalette.chargeColor, frac(chargeDisplay.pct), key: HeroRingMetric.charge)
+            ktile(String(localized: "Recovery"), icon: keyMetricIcon(metric), intText(chargeDisplay.pct), "%",
+                  // WHOOP style colours Recovery by its band (red / yellow / green), like the ring above it.
+                  StrandPalette.isWhoop ? chargeDisplay.pct.map(StrandPalette.recoveryColor) ?? StrandPalette.chargeColor
+                                        : StrandPalette.chargeColor,
+                  frac(chargeDisplay.pct), key: HeroRingMetric.charge)
         case .effort:
             // #492: Effort is a load index (0–100 NOOP / 0–21 WHOOP), NOT a percentage, and the unit was
             // wrong on either axis. Fixed on Android and in `TodayView` at the time; THIS view kept the old
@@ -1598,7 +1699,7 @@ struct LiquidTodayView: View {
                   caption: spo2CandidateValue != nil ? String(localized: "strap estimate (unverified)") : nil)
         case .respiratory:
             let resp = displayDay?.respRateBpm ?? vitalsDay?.respRateBpm ?? respDay?.respRateBpm
-            ktile(String(localized: "Respiratory"), icon: keyMetricIcon(metric), resp.map { String(format: "%.1f", locale: AppLanguage.activeLocale, $0) } ?? "—", "rpm", StrandPalette.accent, fracOver(resp, 24), key: "resp_rate")
+            ktile(String(localized: "Respiratory"), icon: keyMetricIcon(metric), resp.map { String(format: "%.1f", locale: AppLanguage.activeLocale, $0) } ?? "—", String(localized: "rpm"), StrandPalette.accent, fracOver(resp, 24), key: "resp_rate")
         case .steps:
             ktile(String(localized: "Steps"), icon: keyMetricIcon(metric), stepsText, "", StrandPalette.chargeColor,
                   fracOver(stepCount, 10000), key: stepsDetailKey, detailMetric: stepsDetailMetric)
@@ -1609,7 +1710,7 @@ struct LiquidTodayView: View {
             // #616: imported-first value (imported ?: activeKcalEst) + route the tap to the matching
             // detail source, so the number, its sparkline and the chart it opens all agree.
             ktile(String(localized: "Calories"), icon: keyMetricIcon(metric), intText(caloriesCount), "kcal", StrandPalette.metricAmber,
-                  fracOver(caloriesCount, 800), key: "energy_kcal", detailMetric: caloriesDetailMetric)
+                  fracOver(caloriesCount, 3000), key: "energy_kcal", detailMetric: caloriesDetailMetric)
         case .skinTemp:
             // Added 2026-08-24 (queue 11c follow-up): first Key Metrics appearance for Skin Temp — was
             // already a "Your Cards" tile (`DashboardCard.skinTemp`), never a Key Metrics one. Same
@@ -1696,7 +1797,8 @@ struct LiquidTodayView: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: keyMetricsDetailed ? 154 : 116, alignment: .topLeading)
-        .background(NoopPanelSurface(tint: tint, cornerRadius: 18, surfaceOpacity: cardOpacity))
+        .background(NoopPanelSurface(tint: tint, cornerRadius: StrandPalette.isWhoop ? NoopVisualStyle.compactRadius : 18,
+                                    surfaceOpacity: cardOpacity))
         // #430 parity: tap -> the metric's trend detail (the same Explore dossier its MetricRow pushes,
         // closure-based NavigationLink per #38). A metric with no catalog entry stays inert.
         return Group {
@@ -1805,7 +1907,7 @@ struct LiquidTodayView: View {
         // #989: today's hydration total + goal. One metricSeries row + a UserDefaults read, same as classic
         // TodayView.reloadHydration(). Cleared when the feature is off so the card can't show a stale total.
         if hydrationEnabled {
-            hydrationTotalML = await repo.hydrationTotal(day: Repository.localDayKey(Date()))
+            hydrationTotalML = await repo.hydrationTotal(day: selectedDayOffset == 0 ? Repository.localDayKey(Date()) : selectedDayKey)
             hydrationGoalML = repo.hydrationGoalML(profileSex: profile.sex)
         } else {
             hydrationTotalML = nil
@@ -1813,10 +1915,16 @@ struct LiquidTodayView: View {
         }
         // Resolve the O(days) lookups ONCE here (not on every body re-render): the selected day and the
         // readiness verdict. Both scan repo.days (up to 599 rows); doing it per-render was the stutter.
+        guard !Task.isCancelled else { return }
         let day = resolveDisplayDay()
         cachedDisplayDay = day
+        if selectedDayOffset != 0 {
+            restScore = cachedRestSeries.last(where: { $0.day == selectedDayKey })?.value
+        }
         await reloadRRUnitPolicy()
-        cachedReadiness = ReadinessEngine.evaluate(days: repo.days, today: day?.day)
+        // A load for a day already left must not write over the day moved to, here and after each read below.
+        guard !Task.isCancelled else { return }
+        cachedReadiness = ReadinessEngine.evaluate(days: repo.days, today: readinessDayKey(day))
         // Prior-day vitals carry, resolved ONCE here (never in body). Bound to today's own key so it can't
         // echo today's still-forming row; only on today (a past day's own row is the whole story).
         let tkey = cachedDisplayDay?.day ?? selectedDayKey
@@ -1857,6 +1965,7 @@ struct LiquidTodayView: View {
         let nextDayKey = Repository.localDayKey(cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart)
         let cycleMarkers = dayCycleMode == .sleepOnset
             ? await repo.exploreSeries(key: DayCycleIntelligenceIntegration.onsetKey, source: "my-whoop") : []
+        guard !Task.isCancelled else { return }
         let from = cycleMarkers.last(where: { $0.day == selectedDayKey }).map { Int($0.value) } ?? calendarFrom
         let toExclusive = cycleMarkers.last(where: { $0.day == nextDayKey }).map { Int($0.value) } ?? calendarTo
         let to = max(from, toExclusive - 1)
@@ -1892,6 +2001,7 @@ struct LiquidTodayView: View {
         } else {
             liveStrainLocal = nil
         }
+        guard !Task.isCancelled else { return }
         liveTodayStrain = liveStrainLocal
 
         async let restA = repo.exploreSeries(key: "sleep_performance", source: "my-whoop")
@@ -1920,6 +2030,8 @@ struct LiquidTodayView: View {
 
         let restSeries = await restA
         let stepsSeries = await stepsA
+        guard !Task.isCancelled else { return }
+        cachedRestSeries = restSeries.map { ($0.day, $0.value) }
         let restByDay = Dictionary(restSeries.map { ($0.day, $0.value) }, uniquingKeysWith: { _, last in last })
         // Selected day's Rest; tail fallback only at offset 0 (a past day with no row shows nothing) AND
         // only when the tail night is still fresh. #977: a live 5.0 whose sleep never scores (no overnight
@@ -1951,6 +2063,8 @@ struct LiquidTodayView: View {
         // Queue 11a: SpO₂ candidate fallback — day-keyed for the tile's value lookup, windowed for its
         // detailed-mode sparkline below (same shape as `restByDay`/`kSparks["spo2"]` above).
         let spo2CandSeries = await spo2CandA
+        let weightSeries = await weightA
+        guard !Task.isCancelled else { return }
         spo2CandidateByDay = Dictionary(spo2CandSeries.map { ($0.day, $0.value) }, uniquingKeysWith: { _, last in last })
         var winImportedKcal: [String: Double] = [:]
         for r in appleRowsForSpark where r.day >= sparkCutoff && r.day <= selectedDayKey {
@@ -1959,7 +2073,7 @@ struct LiquidTodayView: View {
         var winOnDeviceKcal: [String: Double] = [:]
         for r in sparkRows { if let k = r.activeKcalEst { winOnDeviceKcal[r.day] = k } }
         let energyKcalSpark: [(String, Double)] = Set(winImportedKcal.keys).union(winOnDeviceKcal.keys).sorted()
-            .compactMap { day in (winImportedKcal[day] ?? winOnDeviceKcal[day]).map { (day, $0) } }
+            .compactMap { day in (winOnDeviceKcal[day] ?? winImportedKcal[day]).map { (day, $0) } }
         kSparks = [
             "recovery": sparkRows.compactMap { r in r.recovery.map { (r.day, $0) } },
             "strain": sparkRows.compactMap { r in r.strain.map { (r.day, $0) } },
@@ -1980,11 +2094,17 @@ struct LiquidTodayView: View {
                 .map { ($0.day, $0.value) },
             "sleep_performance": restSeries.filter { $0.day >= sparkCutoff && $0.day <= selectedDayKey }
                 .map { ($0.day, $0.value) },
-            "weight": (await weightA).filter { $0.day >= sparkCutoff && $0.day <= selectedDayKey },
+            "weight": weightSeries.filter { $0.day >= sparkCutoff && $0.day <= selectedDayKey },
         ]
-        stress = await Task.detached(priority: .utility) {
-            StressModel(days: daysSnapshot, stored: storedStress)?.score
+        // A past day states its own stress, not the latest.
+        let stressDays = daysSnapshot.filter { $0.day <= selectedDayKey }
+        let stressKey = selectedDayKey
+        let stressStored = storedStress.filter { $0.day <= selectedDayKey }
+        let dayStress = await Task.detached(priority: .utility) {
+            StressModel(days: stressDays, stored: stressStored, todayKey: stressKey)?.score
         }.value
+        guard !Task.isCancelled else { return }
+        stress = dayStress
         fitnessAge = (await fitA).last?.value   // history-wide latest banked (not day-scoped)
         vo2max = (await vo2A).last?.value        // #1391: latest banked VO₂max estimate
         vitality = (await vitA).last?.value
@@ -1992,7 +2112,7 @@ struct LiquidTodayView: View {
         // latest. Without this, swiping to a past day with no strap step count showed today's estimate (the
         // `.last` value) instead of that day's. Mirrors the classic Today's stepsEstByDay[selectedDayKey].
         let stepsByDay = Dictionary(stepsSeries.map { ($0.day, $0.value) }, uniquingKeysWith: { _, last in last })
-        stepsEst = stepsByDay[selectedDayKey] ?? (selectedDayOffset == 0 ? stepsSeries.last?.value : nil)
+        stepsEst = stepsByDay[selectedDayKey]
         // Imported Apple Health steps for the SELECTED day (max across rows), the middle tier between the
         // measured strap count and the motion estimate. Health Connect is Android-only, so apple-health is
         // the sole import source on iOS. Mirrors Android `stepsForDay` (#377).
@@ -2005,18 +2125,21 @@ struct LiquidTodayView: View {
         // "weight" series' newest point so a sparse-but-recent value still renders). Falls back to the
         // user's profile weight in the renderer (weightTile).
         let appleRows = await appleA
-        let weightSeries = await weightA
         weightKg = appleRows.filter { $0.day == selectedDayKey }.compactMap { $0.weightKg }.max()
             ?? weightSeries.last(where: { $0.day <= selectedDayKey })?.value
 
         // Awaited ONCE: the timestamps and the means have to come from the same read, or the segments
         // would describe a different series than the one drawn.
         let hrBuckets = await hrA
+        guard !Task.isCancelled else { return }
         hrValues = hrBuckets.map { $0.bpm }
         hrSegments = hrGapSegments(bucketTs: hrBuckets.map { $0.ts }, bucketSeconds: 300)
-        workouts = (await wkA).filter { $0.startTs >= from && $0.startTs < to }
+        let workoutRows = await wkA
+        guard !Task.isCancelled else { return }
+        workouts = workoutRows.filter { $0.startTs >= from && $0.startTs < to }
 
         let (chargeSource, effortSource, restSource) = await (chargeSourceA, effortSourceA, restSourceA)
+        guard !Task.isCancelled else { return }
         let sourceResolutions = [
             ("recovery", chargeSource),
             ("strain", effortSource),
@@ -2050,29 +2173,66 @@ struct LiquidTodayView: View {
             let hostedSessions = await repo.allSleepSessions()
             let hostedHabitual = await repo.habitualMidsleepSec()
             let hostedMotion = await repo.sessionMotions(sessions: hostedSessions)
-            hostedSleepModel = SleepModel.build(SleepModelInputs(
+            let hostedInputs = SleepModelInputs(
                 days: repo.days,
                 sleeps: repo.sleeps,
                 allSessions: hostedSessions,
                 importedSleep: repo.importedSleep,
                 habitualMidsleepSec: hostedHabitual,
-                motionByStart: hostedMotion))
+                motionByStart: hostedMotion)
+            hostedSleepModel = SleepModel.build(hostedInputs)
+            // A past day shows the night that ended on it, decoded as the Sleep tab's browse decodes it.
+            guard !Task.isCancelled else { return }
+            hostedPastNight = selectedDayOffset == 0 ? nil : SleepModel.night(endingOn: selectedDayKey, hostedInputs)
+            #if os(iOS)
+            // The Sleep widget states last night and tonight exactly as Today does, from these.
+            if let m = hostedSleepModel {
+                let plan = glanceTonight
+                WidgetSnapshot.publishSleep(
+                    asleepMin: m.night.stages.asleep,
+                    efficiency: m.night.efficiencyPct(todayEfficiency: repo.today?.efficiency),
+                    nightEnd: Date(timeIntervalSince1970: TimeInterval(m.night.session.endTs)),
+                    bedtime: plan?.asleepBy, wake: plan?.wake, needMin: plan?.needMin)
+            }
+            #endif
         } else {
             hostedSleepModel = nil
+            hostedPastNight = nil
+        }
+
+        loadingNight = false
+
+        if selectedDayOffset == 0 {
+            pastWornMinutes = nil
+        } else {
+            let end = Int(selectedDayEnd.timeIntervalSince1970)
+            // From that day's own midnight: a clock-change day has 23 or 25 hours.
+            let begin = Int(Calendar.current.startOfDay(for: selectedDayEnd).timeIntervalSince1970)
+            let worn = await repo.wornMinuteStarts(from: begin, to: end).count
+            guard !Task.isCancelled else { return }
+            pastWornMinutes = worn
         }
 
         // #2040: and today's stress, on the same "only when hosted" rule.
         if glance || HostedCardPrefs.decodeEnabled(hostedCardsRaw).contains(.stressToday) {
+            // A past day reads its whole day: the curve runs from that day's midnight to its end.
+            let forOffset = selectedDayOffset
             let result = await StressDayCurve.today(
                 repo: repo,
+                now: selectedDayOffset == 0 ? Date() : selectedDayEnd,
                 personalBaseline: PuffinExperiment.stressPersonalBaselineEnabled
             )?.result
+            // A day takes seconds to score; a load the wearer stepped away from must not land its curve on
+            // the day they moved to.
+            guard !Task.isCancelled, forOffset == selectedDayOffset else { return }
             hostedStressHours = result?.timeline ?? []
             hostedStressActivityMaskedHours = result?.activityMaskedHours ?? 0
         } else {
             hostedStressHours = []
             hostedStressActivityMaskedHours = 0
         }
+
+        loadingStress = false
 
         // First load done — bring the hero gauges + sky to life now the launch churn has settled.
         if !dataLoaded { withAnimation(.easeIn(duration: 0.4)) { dataLoaded = true } }
@@ -2101,7 +2261,21 @@ struct LiquidTodayView: View {
     /// pass (readinessWord + synthLine + readiness.summary). The fallback runs only in the brief window
     /// before the first load() populates the cache.
     private var readiness: ReadinessEngine.Readiness {
-        cachedReadiness ?? ReadinessEngine.evaluate(days: repo.days, today: cachedDisplayDay?.day)
+        cachedReadiness ?? ReadinessEngine.evaluate(days: repo.days, today: readinessDayKey(cachedDisplayDay))
+    }
+
+    /// The day the readiness verdict is about. Without a row for today the newest night stands in, as the carried
+    /// Charge does; a past day never borrows another day's verdict, so an empty one gets none.
+    private func readinessDayKey(_ day: DailyMetric?) -> String? {
+        day?.day ?? (selectedDayOffset == 0 ? nil : selectedDayKey)
+    }
+
+    /// A past day with no night behind it: there is nothing to advise from, whatever its activity says.
+    private var isPastDayWithoutNight: Bool {
+        selectedDayOffset != 0 && Self.hasNoNight(displayDay)
+    }
+    static func hasNoNight(_ day: DailyMetric?) -> Bool {
+        day?.recovery == nil && day?.avgHrv == nil && day?.restingHr == nil
     }
 
     /// One card-level provenance label. Identical winners collapse to one name; mixed scores show at most
@@ -2128,6 +2302,7 @@ struct LiquidTodayView: View {
     }
 
     private var readinessWord: String? {
+        if isPastDayWithoutNight { return nil }
         switch readiness.level {
         case .primed: return String(localized: "Push")
         case .balanced: return String(localized: "Maintain")
@@ -2137,6 +2312,7 @@ struct LiquidTodayView: View {
     }
 
     private var synthLine: String {
+        if isPastDayWithoutNight { return String(localized: "No recovery data for this day.") }
         // #612: when still calibrating BECAUSE the strap stopped delivering nights (connected, but no new
         // night for > staleDays), say so directly instead of "still learning your baseline" — the honest
         // calibrating state with its reason attached. `stale` is always > staleDays (14), so always plural.
@@ -2146,6 +2322,9 @@ struct LiquidTodayView: View {
                                                              today: Repository.logicalDayKey(Date())),
            stale > Baselines.staleDays {
             return String(localized: "No new nights from your strap for \(stale) days. Check it's connected and saving data.")
+        }
+        if staleChargeDay != nil {
+            return String(localized: "No recent night to go on. Sync your strap to get today's advice.")
         }
         switch readiness.level {
         case .primed: return String(localized: "You're primed. A hard session should land well today.")
@@ -2165,8 +2344,15 @@ struct LiquidTodayView: View {
 
     // Measured strap count ?: imported Apple Health count ?: motion estimate — the same precedence the
     // detail routing follows below, so the tapped-through source always matches the number shown (#377).
-    private var stepCount: Double? {
-        displayDay?.steps.map(Double.init) ?? importedStepsDay.map(Double.init) ?? stepsEst
+    private var stepCount: Double? { stepCount(ticks: todayLive.stepTicks(on: Date())) }
+
+    /// Today, the strap's counter read live (same sum, same calibration as the day's total) carries the
+    /// stored count forward between recomputes; it never shows less than the stored figure.
+    private func stepCount(ticks: Int?) -> Double? {
+        if selectedDayOffset == 0, let live = TodayLive.steps(ticks: ticks, ticksPerStep: profile.stepTicksPerStep) {
+            return max(live, displayDay?.steps.map(Double.init) ?? 0)
+        }
+        return displayDay?.steps.map(Double.init) ?? importedStepsDay.map(Double.init) ?? stepsEst
     }
 
     private var stepsDetailMetric: MetricDescriptor? {
@@ -2177,15 +2363,15 @@ struct LiquidTodayView: View {
     private var stepsDetailKey: String { stepsDetailMetric?.key ?? "steps_est" }
     private var stepsDetailSource: String { stepsDetailMetric?.source ?? "my-whoop" }
 
-    // #616: calories resolved IMPORTED-FIRST (the day's imported Apple active energy — the figure these
-    // surfaces already showed — else NOOP's on-device HR estimate `activeKcalEst`) — one number across the
-    // tile, card and the detail it taps to. Mirrors the steps precedence above.
+    // Calories: the strap's whole-day total (resting and active) when it has one, else Apple Health's active
+    // energy. Apple's figure without a watch worn all day is only the logged workouts, so putting it first made a
+    // training day read lower than a rest day.
     private var caloriesCount: Double? {
-        importedActiveKcalDay ?? displayDay?.activeKcalEst
+        displayDay?.activeKcalEst ?? importedActiveKcalDay
     }
 
     private var caloriesDetailMetric: MetricDescriptor? {
-        MetricCatalog.todayCaloriesMetric(hasImportedKcal: importedActiveKcalDay != nil,
+        MetricCatalog.todayCaloriesMetric(hasImportedKcal: displayDay?.activeKcalEst == nil && importedActiveKcalDay != nil,
                                           hasOnDeviceKcal: displayDay?.activeKcalEst != nil)
     }
 
@@ -2225,11 +2411,11 @@ struct LiquidTodayView: View {
         return unit.isEmpty ? n : "\(n) \(unit)"
     }
 
-    private var stressText: String { stress.map { String(Int($0.rounded())) } ?? String(localized: "Calibrating") }
+    private var stressText: String { stress.map { String(format: "%.1f", locale: AppLanguage.activeLocale, $0) } ?? String(localized: "Calibrating") }
 
     private var sleepText: String {
-        guard let m = displayDay?.totalSleepMin else { return "–" }
-        return "\(Int(m) / 60)h \(Int(m) % 60)m"
+        guard let m = displayDay?.totalSleepMin.map({ Int($0.rounded()) }) else { return "–" }
+        return "\(m / 60)h \(m % 60)m"
     }
 
     private var stepsText: String {
@@ -2298,12 +2484,9 @@ struct LiquidTodayView: View {
         return parts.joined(separator: " · ")
     }
 
+    /// The date under the day's name, without the weekday so it fits between the arrows.
     private var dateLine: String {
-        // #1013: localize the sub-header date. The old en_US_POSIX "EEEE, d MMMM" formatter forced English
-        // weekday + month names regardless of the UI language. A locale-aware field template localizes both
-        // the names AND the field order (e.g. fr "mercredi 4 juillet") in the user's locale.
-        return selectedLogicalDay.formatted(
-            .dateTime.weekday(.wide).day().month(.wide).locale(AppLanguage.activeLocale))
+        selectedLogicalDay.formatted(.dateTime.day().month(.wide).locale(AppLanguage.activeLocale))
     }
 
     /// Provenance caption for the recovery-vitals card, keyed on the row a vital actually came from — NOT a
@@ -2325,12 +2508,6 @@ struct LiquidTodayView: View {
         return TodayView.carriedCaption(priorDayKey: carried.day,
                                         todayKey: displayDay?.day ?? selectedDayKey)
     }
-}
-
-/// Measures the heart-rate card in the same coordinate space as the day-swipe gesture.
-private struct LiquidHeartRateCardFrameKey: PreferenceKey {
-    static var defaultValue: CGRect = .null
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
 /// Carries the Today scroll's top overscroll offset up to the view for the custom liquid pull-to-refresh.
@@ -2424,6 +2601,10 @@ private struct HeroScoreCell: View {
     /// the same score land on the identical dossier rather than diverging. The LABEL keeps its own job:
     /// it opens the scoring guide, which is this screen's only route to that explainer.
     var detailRoute: TabRoute? = nil
+    /// Where this cell sits in the hero row (0, 1, 2), for the reveal stagger and `ScoreRevealMemory`.
+    var revealIndex: Int = 0
+    /// After the number, smaller: "%" for a percentage score in the WHOOP-like look.
+    var suffix: String = ""
 
     /// The gauge, linked when there is somewhere to go.
     ///
@@ -2438,7 +2619,10 @@ private struct HeroScoreCell: View {
             animated: animated,
             maxValue: maxValue,
             decimals: decimals,
-            tapPassesThrough: detailRoute != nil
+            tapPassesThrough: detailRoute != nil,
+            revealKey: "hero." + label,
+            revealDelay: Double(revealIndex) * StrandMotion.scoreRevealStagger,
+            suffix: suffix
         )
         if let detailRoute {
             NavigationLink(value: detailRoute) { gauge }
@@ -2490,7 +2674,10 @@ private struct HeroScoreCell: View {
         // With the gauge inert the whole cell — ring and label — is one target.
         let cell = VStack(spacing: 7) {
             LiquidScoreGauge(score: score, tint: tint, diameter: Self.vesselDiameter, animated: animated,
-                             maxValue: maxValue, decimals: decimals, tapPassesThrough: true)
+                             maxValue: maxValue, decimals: decimals, tapPassesThrough: true,
+                             revealKey: "hero." + label,
+                             revealDelay: Double(revealIndex) * StrandMotion.scoreRevealStagger,
+                             suffix: suffix)
                 .overlay {
                     if let targetBand {
                         LiquidTargetZone(from: targetBand.lowerBound / maxValue, to: targetBand.upperBound / maxValue,

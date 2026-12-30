@@ -223,7 +223,13 @@ final class DaytimeStressTests: XCTestCase {
         let r = DaytimeStress.analyze(hr: hr, rr: rr)
         let relaxed = r.scored.first { $0.hour == 9 }!.level!
         let tense = r.scored.first { $0.hour == 11 }!.level!
-        XCTAssertGreaterThan(tense, relaxed)
+        // Daytime wrist RMSSD stays out of the score until it is validated (`daytimeRMSSDScoringEnabled`);
+        // with it on, lower HRV reads as more stress, the daily score's direction.
+        if DaytimeStress.daytimeRMSSDScoringEnabled {
+            XCTAssertGreaterThan(tense, relaxed)
+        } else {
+            XCTAssertEqual(tense, relaxed, accuracy: 1e-9)
+        }
     }
 
     /// R-R for one hour with a controllable beat-to-beat jitter (drives RMSSD).

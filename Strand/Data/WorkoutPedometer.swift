@@ -32,8 +32,26 @@ enum WorkoutPedometer {
             }
         }
     }
+
+    /// The phone's own distance estimate (metres) over the window: Apple's stride model, calibrated by
+    /// the phone's GPS walks and runs. `nil` under the same conditions as `steps`, or when it has none.
+    static func distanceM(fromSec: Int, toSec: Int) async -> Double? {
+        guard fromSec < toSec, CMPedometer.isDistanceAvailable() else { return nil }
+        switch CMPedometer.authorizationStatus() {
+        case .denied, .restricted: return nil
+        default: break
+        }
+        let start = Date(timeIntervalSince1970: TimeInterval(fromSec))
+        let end = Date(timeIntervalSince1970: TimeInterval(toSec))
+        return await withCheckedContinuation { (cont: CheckedContinuation<Double?, Never>) in
+            pedometer.queryPedometerData(from: start, to: end) { data, _ in
+                cont.resume(returning: data?.distance?.doubleValue)
+            }
+        }
+    }
     #else
     /// macOS has no pedometer — steps come from the strap counter only.
     static func steps(fromSec: Int, toSec: Int) async -> Int? { nil }
+    static func distanceM(fromSec: Int, toSec: Int) async -> Double? { nil }
     #endif
 }

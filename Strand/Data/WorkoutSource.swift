@@ -49,7 +49,26 @@ enum WorkoutSource: Equatable {
     /// renders "Traditional Strength Training". Already-spaced labels (manual/edited) pass through. (#175)
     static func displaySport(_ sport: String) -> String {
         if sport == "detected" { return String(localized: "Activity") }
-        return splitCamelCase(sport)
+        return localizedSport(splitCamelCase(sport))
+    }
+
+    /// The translated word for a known sport, or the name unchanged. For the screen only: anything saved,
+    /// grouped or matched uses `editableSport` / `sportKey`, or one sport would become two per language.
+    /// Keys in Sports.xcstrings are lowercased English names; `translate` is a seam for tests.
+    static func localizedSport(_ name: String, translate: (String) -> String = {
+        Bundle.main.localizedString(forKey: $0, value: nil, table: "Sports")
+    }) -> String {
+        let key = name.lowercased()
+        let word = translate(key)
+        return word == key ? name : word
+    }
+
+    /// The name to SAVE for text typed or picked in the reader's language. English names and free text pass
+    /// through as they are.
+    static func storedSport(_ typed: String) -> String {
+        let q = typed.trimmingCharacters(in: .whitespaces)
+        guard WorkoutCatalog.sport(named: q) == nil else { return typed }
+        return WorkoutCatalog.all.first { localizedSport($0.name).caseInsensitiveCompare(q) == .orderedSame }?.name ?? typed
     }
 
     /// The camelCase splitter shared by the display and KEY paths. Deliberately NOT localized: the
@@ -232,6 +251,8 @@ enum WorkoutSource: Equatable {
     /// ONCE per row (not twice per comparison), rows are bucketed by it, and a candidate only ever compares
     /// against kept rows of the SAME sport (a cross-sport pair can never be `sameActivity`). That removes the
     /// per-comparison string-normalisation that made a large imported history freeze the workout screens.
+    /// The one cross-sport pairing, `isHealthEcho`, looks only at kept rows starting within a minute either
+    /// side (indexed by start minute), so it stays near-linear too.
     /// `onMerge` is invoked with (winner, loser) for each collapsed pair so the trace path can record it.
     private static func collapseCrossSource(
         _ input: [WorkoutRow],
@@ -241,26 +262,71 @@ enum WorkoutSource: Equatable {
         kept.reserveCapacity(input.count)
         // sportKey -> indices into `kept` for that sport, in insertion order (preserves first-match semantics).
         var bySport: [String: [Int]] = [:]
+        // start minute -> indices into `kept`, for the cross-sport Health-echo match below.
+        var byMinute: [Int: [Int]] = [:]
         for row in input {
             let key = sportKey(row.sport)
-            var merged = false
-            for idx in bySport[key, default: []] where overlapsInTime(kept[idx], row) {
-                let winner = preferred(kept[idx], row)
+            var target = bySport[key, default: []].first { overlapsInTime(kept[$0], row) }
+            if target == nil {
+                let m = row.startTs / 60
+                target = (m - 1...m + 1).flatMap { byMinute[$0] ?? [] }.sorted()
+                    .first { isHealthEcho(kept[$0], row) }
+            }
+            if let idx = target {
+                let before = kept[idx]
+                let winner = preferred(before, row)
                 if let onMerge {
                     // Identify the loser by the REAL keep decision (== against the winner). When the two rows
                     // are byte-identical the label is interchangeable, so == is correct in every case.
-                    onMerge(winner, winner == kept[idx] ? row : kept[idx])
+                    onMerge(winner, winner == before ? row : before)
                 }
                 kept[idx] = winner
-                merged = true
-                break
-            }
-            if !merged {
+                // A cross-sport merge can keep the other row's sport or start: move the slot to the indexes
+                // that now describe it, in index order, so lookups still return the earliest kept match.
+                func move(_ from: String, _ to: String, in index: inout [String: [Int]]) {
+                    guard from != to else { return }
+                    index[from]?.removeAll { $0 == idx }
+                    var list = index[to, default: []]
+                    list.insert(idx, at: list.firstIndex { $0 > idx } ?? list.count)
+                    index[to] = list
+                }
+                move(sportKey(before.sport), sportKey(winner.sport), in: &bySport)
+                let fromMin = before.startTs / 60, toMin = winner.startTs / 60
+                if fromMin != toMin {
+                    byMinute[fromMin]?.removeAll { $0 == idx }
+                    var list = byMinute[toMin, default: []]
+                    list.insert(idx, at: list.firstIndex { $0 > idx } ?? list.count)
+                    byMinute[toMin] = list
+                }
+            } else {
                 bySport[key, default: []].append(kept.count)
+                byMinute[row.startTs / 60, default: []].append(kept.count)
                 kept.append(row)
             }
         }
         return kept
+    }
+
+    /// How far apart two starts may be for an Apple Health row to be a NOOP session coming back.
+    static let healthEchoStartToleranceSec = 60
+
+    /// True when one row is an Apple Health import and the other a second one or a NOOP-recorded session (manual,
+    /// detected or strap) that started within `healthEchoStartToleranceSec` of it and covers the same window: the
+    /// same session, whatever each calls the sport. Another app (Strava, Bevel) writing NOOP's workout back
+    /// into Health hands it back renamed, "Treadmill run" as "Running" and "Strength" as "Workout", which the
+    /// same-sport rule could never pair, so both showed. The start tolerance keeps two genuinely separate
+    /// sessions that merely overlap apart.
+    static func isHealthEcho(_ a: WorkoutRow, _ b: WorkoutRow) -> Bool {
+        let aApple = classify(a.source) == .apple, bApple = classify(b.source) == .apple
+        guard aApple || bApple else { return false }
+        // Two Apple rows with one start are one session two apps wrote, each with its own sport name.
+        if !(aApple && bApple) {
+            switch classify((aApple ? b : a).source) {
+            case .manual, .detected, .whoop: break
+            default: return false
+            }
+        }
+        return abs(a.startTs - b.startTs) <= healthEchoStartToleranceSec && overlapsInTime(a, b)
     }
 
     /// A short, source-only descriptor of a row for the Workouts test-mode dedup trace ("strap" / "apple" /
@@ -468,7 +534,8 @@ struct WorkoutFilter: Equatable {
         if let sourceClass, WorkoutSource.classify(row.source) != sourceClass { return false }
         let q = search.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty,
-           WorkoutSource.displaySport(row.sport).range(of: q, options: .caseInsensitive) == nil {
+           WorkoutSource.displaySport(row.sport).range(of: q, options: .caseInsensitive) == nil,
+           WorkoutSource.editableSport(row.sport).range(of: q, options: .caseInsensitive) == nil {
             return false
         }
         return true

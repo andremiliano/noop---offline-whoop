@@ -150,12 +150,12 @@ struct CoachChatView: View {
     }
 
     /// Questions that make sense for anyone with a wearer's data, after the ones drawn from today's numbers.
-    static let starters = [
-        "How did I sleep last night?",
-        "Should I train hard today?",
-        "Why is my HRV what it is?",
-        "What should I do this week?",
-    ]
+    static var starters: [String] { [
+        String(localized: "How did I sleep last night?"),
+        String(localized: "Should I train hard today?"),
+        String(localized: "Why is my HRV what it is?"),
+        String(localized: "What should I do this week?"),
+    ] }
 
     static func dedup(_ items: [String]) -> [String] {
         var seen = Set<String>()

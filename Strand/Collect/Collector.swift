@@ -181,6 +181,22 @@ final class Collector {
         return (try? await s.gravitySamples(deviceId: deviceId, from: from, to: to, limit: limit)) ?? []
     }
 
+    /// The newest instant the strap itself reported "asleep" (sleep-state code 2), or nil. The code's
+    /// meaning is inferred (see `SleepStateSample`), so it is used only to HOLD BACK an inactivity nudge,
+    /// never to send one: a finished sleep session only exists once the night is scored, and until then
+    /// the hours still asleep after the active window opens read as one long seated bout.
+    func lastStrapAsleepTs(from: Int, to: Int) async -> Int? {
+        guard let s = concreteStore else { return nil }
+        let rows = (try? await s.sleepStateSamples(deviceId: deviceId, from: from, to: to)) ?? []
+        return rows.last(where: { $0.state == 2 })?.ts
+    }
+
+    /// Recent step-counter rows for the inactivity reminder's walking check. Empty with no concrete store.
+    func recentSteps(from: Int, to: Int, limit: Int = 100_000) async -> [StepSample] {
+        guard let s = concreteStore else { return [] }
+        return (try? await s.stepSamples(deviceId: deviceId, from: from, to: to, limit: limit)) ?? []
+    }
+
     /// Apply the raw-retention policy. Returns rows pruned (0 if no concrete store).
     @discardableResult
     func prune() async -> Int {

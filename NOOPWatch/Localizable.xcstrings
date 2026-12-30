@@ -1,6 +1,8 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "ENERGY" : { "localizations" : { "de" : { "stringUnit" : { "state" : "translated", "value" : "ENERGIE" } }, "es" : { "stringUnit" : { "state" : "translated", "value" : "ENERGÍA" } }, "fr" : { "stringUnit" : { "state" : "translated", "value" : "ÉNERGIE" } }, "it" : { "stringUnit" : { "state" : "translated", "value" : "ENERGIA" } }, "pl" : { "stringUnit" : { "state" : "translated", "value" : "ENERGIA" } }, "pt-PT" : { "stringUnit" : { "state" : "translated", "value" : "ENERGIA" } }, "ru" : { "stringUnit" : { "state" : "translated", "value" : "ЭНЕРГИЯ" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "能量" } }, "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "能量" } } } },
+    "AVG HR" : { "localizations" : { "de" : { "stringUnit" : { "state" : "translated", "value" : "Ø HF" } }, "es" : { "stringUnit" : { "state" : "translated", "value" : "FC MEDIA" } }, "fr" : { "stringUnit" : { "state" : "translated", "value" : "FC MOY." } }, "it" : { "stringUnit" : { "state" : "translated", "value" : "FC MEDIA" } }, "pl" : { "stringUnit" : { "state" : "translated", "value" : "ŚR. TĘTNO" } }, "pt-PT" : { "stringUnit" : { "state" : "translated", "value" : "FC MÉDIA" } }, "ru" : { "stringUnit" : { "state" : "translated", "value" : "СР. ПУЛЬС" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "平均心率" } }, "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "平均心率" } } } },
     "%@ br/min": {
       "localizations": {
         "de": {
@@ -30,7 +32,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ br/min"
+            "value": "%@ resp./min"
           }
         },
         "ru": {
@@ -718,7 +720,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Inspire durante %lld segundos"
+            "value": "Inspira durante %lld segundos"
           }
         },
         "ru": {
@@ -870,7 +872,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Expire durante %lld segundos"
+            "value": "Expira durante %lld segundos"
           }
         },
         "ru": {
@@ -1598,7 +1600,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "RH indisponível"
+            "value": "FC indisponível"
           }
         },
         "ru": {
@@ -1726,7 +1728,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abra o NOOP no teu iPhone para tincronizar"
+            "value": "Abre o NOOP no teu iPhone para sincronizar"
           }
         },
         "ru": {
@@ -2494,7 +2496,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "SEC"
+            "value": "SEG"
           }
         },
         "ru": {
@@ -3006,7 +3008,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Treino salvo"
+            "value": "Treino guardado"
           }
         },
         "ru": {
@@ -3070,7 +3072,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "a partir de %@"
+            "value": "às %@"
           }
         },
         "ru": {
@@ -3262,7 +3264,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "obsoleto · %@"
+            "value": "desatualizado · %@"
           }
         },
         "ru": {
@@ -3698,7 +3700,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hold…"
+            "value": "Segura…"
           }
         },
         "it": {
@@ -3762,7 +3764,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deep"
+            "value": "Profunda"
           }
         },
         "it": {
@@ -3890,7 +3892,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Coherent"
+            "value": "Coerente"
           }
         },
         "it": {
@@ -4018,7 +4020,7 @@
         "pt-PT": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mid"
+            "value": "Médio"
           }
         },
         "it": {
@@ -4461,6 +4463,354 @@
           "stringUnit": {
             "state": "translated",
             "value": "跟隨提示"
+          }
+        }
+      }
+    },
+    "Hold for %lld seconds": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Sekunden halten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantén durante %lld segundos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retenez pendant %lld secondes"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trattieni per %lld secondi"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymaj oddech, sekundy: %lld"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sustém durante %lld segundos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Задержите дыхание, секунд: %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏息 %lld 秒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏息 %lld 秒"
+          }
+        }
+      }
+    },
+    "Follow the guided cue": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folge dem geführten Signal"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sigue la señal guiada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suivez le signal guidé"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Segui il segnale guidato"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podążaj za wskazówką"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Segue o sinal guiado"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Следуйте подсказке"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随引导提示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟隨引導提示"
+          }
+        }
+      }
+    },
+    "%lld breaths · %@/%@": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld Atemzüge · %2$@/%3$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld respiraciones · %@/%@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld respirations · %2$@/%3$@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld respiri · %@/%@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oddechy: %1$lld · %2$@/%3$@"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld respirações · %2$@/%3$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вдохов: %1$lld · %2$@/%3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 次呼吸 · %@/%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 次呼吸 · %@/%@"
+          }
+        }
+      }
+    },
+    "%@ · guided": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · geführt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · guiado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · guidé"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · guidato"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · z przewodnikiem"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · guiado"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · с подсказками"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 引导"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 引導"
+          }
+        }
+      }
+    },
+    "Regular": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Normal"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Régulier"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regolare"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zwykły"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regular"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обычный"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常规"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一般"
+          }
+        }
+      }
+    },
+    "Push": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Push"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intenso"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intensif"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intenso"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mocny"
+          }
+        },
+        "pt-PT": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intenso"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Интенсивный"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "强化"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "強化"
           }
         }
       }

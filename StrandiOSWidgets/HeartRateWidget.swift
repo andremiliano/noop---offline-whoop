@@ -27,6 +27,7 @@ struct HeartRateProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HeartRateEntry>) -> Void) {
+        WidgetStyle.apply()
         let entry = HeartRateEntry(date: Date(), snap: WidgetSnapshot.load())
         // The app reloads timelines when the heart rate moves, so this is only the safety net for when
         // it is not running. Fifteen minutes rather than the trace's one-minute bucket: a widget cannot
@@ -95,6 +96,7 @@ private struct HrTraceShape: Shape {
 }
 
 struct HeartRateWidgetView: View {
+    @Environment(\.widgetFamily) private var family
     let entry: HeartRateEntry
     private let scaleWidth: CGFloat = 28
     private let scaleGap: CGFloat = 6
@@ -118,7 +120,22 @@ struct HeartRateWidgetView: View {
     /// read the design package; and being a token it follows the Classic theme where a hex could not.
     private var accent: Color { StrandPalette.zone5 }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if family == .systemSmall { small } else { medium }
+    }
+
+    /// The number and the shape of the last three hours; the axes and the update time need the wider card.
+    private var small: some View {
+        SmallCard(symbol: "heart.fill", title: String(localized: "Heart rate"), shortTitle: String(localized: "HR"), tint: accent,
+                  hero: shown.bpm.map(String.init), unit: "bpm", heroDimmed: shown.stale,
+                  support: stats.map { String(localized: "Min \($0.min) • Max \($0.max)") }) {
+            if !series.isEmpty { HrTraceChart(series: series, accent: accent).widgetAccentable() }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var medium: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "heart.fill")
@@ -260,6 +277,6 @@ struct HeartRateWidget: Widget {
         }
         .configurationDisplayName("Heart Rate")
         .description("Live heart rate with the last three hours as a trace.")
-        .supportedFamilies([.systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

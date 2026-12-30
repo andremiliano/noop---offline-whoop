@@ -1,4 +1,5 @@
 import XCTest
+import HealthKit
 @testable import Strand
 import StrandDesign
 
@@ -23,6 +24,25 @@ final class WorkoutCatalogTests: XCTestCase {
                          "Muay Thai", "Paintball", "Parkour", "Polo", "Skydiving"] {
             XCTAssertTrue(names.contains(expected), "missing \(expected)")
         }
+    }
+
+    /// Multi-part races are offered on both platforms (twin of Android ExerciseTypes EXTRA).
+    func testMultiPartRacesAreOffered() {
+        let names = Set(WorkoutCatalog.all.map(\.name))
+        XCTAssertTrue(names.contains("Hyrox"))
+        XCTAssertTrue(names.contains("Triathlon"))
+        XCTAssertEqual(WorkoutCatalog.all.last?.name, "Other")
+    }
+
+    /// A treadmill run is Running + indoor in Health; without the flag Strava showed it outdoors.
+    func testIndoorSportsAreFlaggedForHealth() {
+        XCTAssertTrue(HealthWorkoutType.isIndoor(sport: "Treadmill run"))
+        XCTAssertTrue(HealthWorkoutType.isIndoor(sport: "indoor cycle"))
+        XCTAssertFalse(HealthWorkoutType.isIndoor(sport: "Running"))
+        XCTAssertEqual(HealthWorkoutType.swimmingLocation(forSport: "Pool swim"), .pool)
+        XCTAssertEqual(HealthWorkoutType.swimmingLocation(forSport: "Open-water swim"), .openWater)
+        XCTAssertEqual(HealthWorkoutType.activityType(forSport: "Treadmill run"), .running)
+        XCTAssertEqual(HealthWorkoutType.activityType(forSport: "Triathlon"), .swimBikeRun)
     }
 
     func testTreadmillWalkPresetExistsWithGpsOff() {

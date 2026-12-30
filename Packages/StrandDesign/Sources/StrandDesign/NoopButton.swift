@@ -136,8 +136,10 @@ public struct NoopButtonStyle: ButtonStyle {
             .labelStyle(.titleAndIcon)
             .font(StrandFont.headline.weight(.semibold))
             .tracking(NoopButtonMetrics.tracking)
-            .lineLimit(1)
-            .minimumScaleFactor(0.9)
+            // A long label (de "Workout hinzufügen", ru "Добавить тренировку") takes a second line, never "…".
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .minimumScaleFactor(0.7)
             .foregroundStyle(appearance.label)
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .padding(.horizontal, NoopButtonMetrics.hPadding)

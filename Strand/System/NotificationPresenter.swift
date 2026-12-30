@@ -22,19 +22,22 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     /// is a safe no-op (the tap is simply not routed) rather than a crash if this ever fires before the
     /// root has wired it.
     var onCoachBriefTapped: (() -> Void)?
-    /// A tap on the "looks like a workout" notification: open Today, where its card is.
-    var onAutoWorkoutTapped: (() -> Void)?
+    /// A tap on the notification of an automatic workout, or on one of its buttons. The buttons work with the app
+    /// in the background, so this is awaited before iOS is told the answer was handled.
+    var onAutoWorkoutAnswer: ((AutoWorkoutNotifier.Answer) async -> Void)?
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .sound, .list])
+        // A workout added while the app is open shows in Today's own banner: the list entry is enough.
+        let auto = notification.request.content.categoryIdentifier.hasPrefix(AutoWorkoutNotifier.categoryPrefix)
+        completionHandler(auto ? [.list] : [.banner, .sound, .list])
     }
 
-    /// Handle a tap on a delivered notification. Only the scheduled morning-brief category (K5) routes
-    /// anywhere; every other notification (wind-down, smart-alarm, battery/illness) just opens the app
+    /// Handle a tap on a delivered notification. The scheduled morning brief (K5) and an automatic workout route
+    /// somewhere; every other notification (wind-down, smart-alarm, battery/illness) just opens the app
     /// to wherever it was, matching the pre-K5 behaviour.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -44,8 +47,16 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         if response.notification.request.content.categoryIdentifier == CoachBriefScheduler.notificationCategoryId {
             onCoachBriefTapped?()
         }
-        if response.notification.request.content.categoryIdentifier == AutoWorkoutNotifier.notificationCategoryId {
-            onAutoWorkoutTapped?()
+        let content = response.notification.request.content
+        if content.categoryIdentifier.hasPrefix(AutoWorkoutNotifier.categoryPrefix),
+           response.actionIdentifier != UNNotificationDismissActionIdentifier {
+            let answer = AutoWorkoutNotifier.answer(action: response.actionIdentifier,
+                                                    start: content.userInfo[AutoWorkoutNotifier.startKey] as? Int)
+            Task { @MainActor in
+                await onAutoWorkoutAnswer?(answer)
+                completionHandler()
+            }
+            return
         }
         completionHandler()
     }

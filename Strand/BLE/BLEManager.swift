@@ -577,6 +577,9 @@ public final class BLEManager: NSObject, ObservableObject {
     /// (`DeviceRegistry`, and the coordinator that watches it) follows too — the store write above is not
     /// observable, so without this the UI would keep showing the old id until relaunch.
     var onSerialIdentityAdopted: ((String) -> Void)?
+    /// End of the most recent sleep (night or nap) at or before now, for the inactivity reminder: lying
+    /// still in bed is not sitting. Set by AppModel, which owns the Repository that unions sleep sources.
+    var lastWakeTs: (() async -> Int?)?
     private var registryStore: DeviceRegistryStore?
     /// #716: true once the seeded "WHOOP" model has been stamped to the correct family.
     private var modelStamped = false
@@ -5677,11 +5680,17 @@ public final class BLEManager: NSObject, ObservableObject {
             // figure. Gated on the zero-cost active() Bool, so this is a no-op when the mode is off.
             if TestCentre.active(.sleep) { state.recordSleepLiveGravity(gravity) }
 
+            // Walking with a steady wrist (step counter) and lying in bed after waking both clip the bout.
+            let steps = await collector?.recentSteps(from: from, to: nowSec) ?? []
+            let wake = await lastWakeTs?()
+            let asleep = await collector?.lastStrapAsleepTs(from: from, to: nowSec)
+            let since = [SedentaryDetector.lastWalkTs(steps), wake, asleep].compactMap { $0 }.max()
             let decision = SedentaryDetector.evaluate(
                 gravity, state: InactivityPrefs.loadState(),
                 config: InactivityPrefs.loadConfig(),
                 worn: state.worn, nowSec: nowSec,
-                tzOffsetSec: InactivityPrefs.tzOffsetSec(nowSec))
+                tzOffsetSec: InactivityPrefs.tzOffsetSec(nowSec),
+                notSedentarySince: since)
             // The engine always advances lastProcessedGravityTs when a window arrived, so persist the
             // de-dup state every run — a replayed window then can't re-buzz across a relaunch.
             InactivityPrefs.saveState(decision.nextState)

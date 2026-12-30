@@ -6,7 +6,7 @@ import SwiftUI
 // the uniform, instrument-grade look from the reference. Do not invent ad-hoc cards.
 
 public enum NoopMetrics {
-    public static let cardRadius: CGFloat = NoopVisualStyle.cardRadius
+    public static var cardRadius: CGFloat { NoopVisualStyle.cardRadius }
     public static let cardPadding: CGFloat = NoopVisualStyle.cardPadding
     public static let gap: CGFloat = NoopVisualStyle.itemGap
     public static let sectionGap: CGFloat = NoopVisualStyle.sectionGap
@@ -245,7 +245,8 @@ public struct StatTile<Accessory: View>: View {
                 }
                 #endif
                 if let caption {
-                    Text(caption).font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary).lineLimit(1)
+                    Text(caption).font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                        .lineLimit(2).minimumScaleFactor(0.85)   // wraps in longer languages instead of "…"
                         .padding(.top, 2)
                 }
             }

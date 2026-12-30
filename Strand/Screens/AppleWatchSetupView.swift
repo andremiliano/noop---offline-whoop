@@ -188,7 +188,7 @@ struct AppleWatchSetupView: View {
                 bullet("figure.walk", String(localized: "Steps & workouts"),
                        String(localized: "Steps, active energy and logged workouts feed your Effort. Dense and reliable."))
                 bullet("bolt.heart.fill", String(localized: "Fitness Age"),
-                       String(localized: "Built from the watch's cardio-fitness VO₂ max, the same number the Fitness app shows."))
+                       String(localized: "Built from resting heart rate and how active your week was, compared with others your age."))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

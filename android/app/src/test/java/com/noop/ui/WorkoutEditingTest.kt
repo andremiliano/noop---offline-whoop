@@ -138,6 +138,26 @@ class WorkoutEditingTest {
         assertFalse(WorkoutEditing.sameActivity(live, nextRun))
     }
 
+    /** Twin of Swift testHealthEchoUnderAnotherSportNameCollapses. */
+    @Test
+    fun dedupCrossSource_collapsesHealthEchoUnderAnotherSportName() {
+        val run = richRow(1_700_000_000, 1_700_001_200, "Treadmill run", "manual")
+        val echo = thinImport(1_700_000_000, 1_700_001_100, "Running", "apple-health")
+        val lift = richRow(1_700_001_210, 1_700_002_110, "Strength", "manual")
+        val liftEcho = thinImport(1_700_001_210, 1_700_002_090, "Workout", "apple-health")
+        assertEquals(listOf("Treadmill run", "Strength"),
+            WorkoutEditing.dedupCrossSource(listOf(run, echo, lift, liftEcho)).map { it.sport })
+        assertEquals(listOf("Treadmill run"), WorkoutEditing.dedupCrossSource(listOf(echo, run)).map { it.sport })
+    }
+
+    /** Twin of Swift testOverlappingHealthWorkoutStartedLaterStaysSeparate. */
+    @Test
+    fun dedupCrossSource_keepsOverlappingImportStartedLaterSeparate() {
+        val run = richRow(1_000, 4_600, "Treadmill run", "manual")
+        val other = thinImport(1_200, 4_500, "Running", "apple-health")
+        assertEquals(2, WorkoutEditing.dedupCrossSource(listOf(run, other)).size)
+    }
+
     @Test
     fun dedupCrossSource_collapsesLiveAndImportKeepingRicher() {
         val live = richRow(1000, 4600, "Running", "whoop")
@@ -600,14 +620,11 @@ class WorkoutEditingTest {
     private fun naiveDedupCrossSource(rows: List<WorkoutRow>): List<WorkoutRow> {
         val input = WorkoutEditing.dropDetectedShadows(rows)
         val kept = ArrayList<WorkoutRow>(input.size)
-        outer@ for (row in input) {
-            for (i in kept.indices) {
-                if (WorkoutEditing.sameActivity(kept[i], row)) {
-                    kept[i] = WorkoutEditing.preferred(kept[i], row)
-                    continue@outer
-                }
-            }
-            kept.add(row)
+        for (row in input) {
+            // Same sport first (earliest kept), then a cross-sport health-store echo (earliest kept).
+            val i = kept.indices.firstOrNull { WorkoutEditing.sameActivity(kept[it], row) }
+                ?: kept.indices.firstOrNull { WorkoutEditing.isHealthEcho(kept[it], row) }
+            if (i != null) kept[i] = WorkoutEditing.preferred(kept[i], row) else kept.add(row)
         }
         return kept
     }

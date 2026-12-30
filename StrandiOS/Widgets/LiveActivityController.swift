@@ -3,6 +3,7 @@ import Foundation
 import ActivityKit
 import Combine
 import UIKit
+import StrandDesign
 
 /// Starts, updates, and ends the live-HR Live Activity on the Lock Screen and in the Dynamic Island: the heart rate
 /// while the strap measures it, the dash while it does not. It follows the strap from process start (`follow`).
@@ -61,6 +62,11 @@ final class LiveActivityController {
                                     // A workout started or ended in the app is shown at once, not at the next tick.
                                     model.$activeWorkout.map { $0.map { [$0.start, $0.pausedAt] } }
                                         .removeDuplicates { $0?.map { $0?.timeIntervalSince1970 } == $1?.map { $0?.timeIntervalSince1970 } }
+                                        .map { _ in () }.eraseToAnyPublisher(),
+                                    // The training clock moving to its next section, pausing or stopping.
+                                    model.workoutTimer.$now
+                                        .map { [weak model] in model?.workoutTimer.banner(at: $0).map { [$0.index, $0.pausedLeft == nil ? 0 : 1] } }
+                                        .removeDuplicates()
                                         .map { _ in () }.eraseToAnyPublisher()])
             .sink { [weak self] in self?.refreshBanner() }
             .store(in: &cancellables)
@@ -91,12 +97,24 @@ final class LiveActivityController {
         let connected = model.live.connected
         let day = model.repo.cachedWidgetAnchor()
         let workout = model.activeWorkout
-        update(bpm: connected ? (model.bpm ?? model.live.heartRate) : nil,
+        let bpm = connected ? (model.bpm ?? model.live.heartRate) : nil
+        update(bpm: bpm, zone: HRZone.zone(bpm: bpm, hrMax: model.profile.hrMax),
                recovery: day?.recovery.map { Int($0.rounded()) }, connected: connected, standsAside: standsAside(),
                appActive: appActive ?? (UIApplication.shared.applicationState == .active),
-               effort: day?.strain.map { Int($0.rounded()) },
-               workout: workout.map { (sport: $0.sport, start: $0.start, paused: $0.pausedAt != nil,
-                                       effort: Int($0.liveStrain.rounded())) })
+               effort: model.repo.today?.strain.map { Int($0.rounded()) },
+               workout: workout.map { (sport: WorkoutSource.displaySport($0.sport), start: $0.start, paused: $0.pausedAt != nil,
+                                       effort: Int($0.liveStrain.rounded())) },
+               timer: workout == nil ? nil : model.workoutTimer.banner())
+    }
+
+    /// A section's line on the banner: its name (or Rest), with its place in the block.
+    static func timerTitle(_ s: WorkoutTimerPlan.Segment) -> String {
+        switch s.kind {
+        case .rest, .blockRest: return String(localized: "Rest")
+        case .work:
+            let place = "\(s.step)/\(s.stepsInBlock)"
+            return s.name.map { "\($0) · \(place)" } ?? place
+        }
     }
 
     /// Drive the activity from the latest live values (`LiveHRBannerLifecycle` decides start / push / end). Starts
@@ -105,8 +123,9 @@ final class LiveActivityController {
     /// that is not measuring, and ends only when its switch is off or the Lift Log banner takes the screen
     /// (`standsAside`). Pushed when what it shows changes, and often enough to stay fresh (`LiveHRBannerPushPolicy`,
     /// `staleAfter`).
-    private func update(bpm: Int?, recovery: Int?, connected: Bool, standsAside: Bool, appActive: Bool,
-                        effort: Int?, workout: (sport: String, start: Date, paused: Bool, effort: Int)? = nil) {
+    private func update(bpm: Int?, zone: Int? = nil, recovery: Int?, connected: Bool, standsAside: Bool, appActive: Bool,
+                        effort: Int?, workout: (sport: String, start: Date, paused: Bool, effort: Int)? = nil,
+                        timer: WorkoutTimer.Banner? = nil) {
         guard authInfo.areActivitiesEnabled else {
             // iOS says Live Activities are off for NOOP (Settings > NOOP > Live Activities, or the system
             // switch). Silent until now, which left "nothing shows" with nothing in the log to say why.
@@ -170,7 +189,17 @@ final class LiveActivityController {
                                                         bonded: connected, effort: effort,
                                                         workoutSport: workout?.sport, workoutStart: workout?.start,
                                                         workoutPaused: workout?.paused ?? false,
-                                                        workoutEffort: workout?.effort)
+                                                        workoutEffort: workout?.effort,
+                                                        zone: connected ? zone : nil,
+                                                        timerTitle: timer.map { Self.timerTitle($0.segment) },
+                                                        timerEnds: timer?.ends,
+                                                        timerNext: timer?.next.map { Self.timerTitle($0) },
+                                                        timerRest: timer.map { $0.segment.kind != .work },
+                                                        timerPausedLeft: timer?.pausedLeft,
+                                                        effortText: (workout?.effort ?? effort).map {
+            UnitFormatter.effortDisplay(Double($0), scale: UnitPrefs.resolveEffortScale(
+                UserDefaults.standard.string(forKey: UnitPrefs.effortScaleKey) ?? ""))
+        })
 
         if step == .renew, activity != nil {
             // The fresh banner first, then the old one goes, so the Lock Screen is never without one; if iOS refuses
@@ -188,6 +217,8 @@ final class LiveActivityController {
             let workoutChanged = shownState.map {
                 $0.workoutStart != state.workoutStart || $0.workoutSport != state.workoutSport
                     || $0.workoutPaused != state.workoutPaused
+                    || $0.timerTitle != state.timerTitle || $0.timerPausedLeft != state.timerPausedLeft
+                    || ($0.timerEnds == nil) != (state.timerEnds == nil)
             } ?? false
             guard workoutChanged || LiveHRBannerPushPolicy.due(shown: shownState, next: state, reading: \.bpm,
                                                                sinceLastPush: now.timeIntervalSince(lastPush),

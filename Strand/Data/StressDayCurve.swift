@@ -19,6 +19,25 @@ import StrandAnalytics
 /// the home-screen widget does not opt in and remains a deliberately cheaper background surface.
 enum StressDayCurve {
 
+    /// Today's sleep (night and naps) as [start, end) windows. Waking hours are a fixed 06–22 clock
+    /// window in `DaytimeStress`, so for a late riser the hours still asleep after 06:00 were scored as
+    /// "waking": they became the day's calm reference (its lower quartile), and every real waking hour
+    /// then read high against a sleeping heart rate. Samples inside these windows are dropped before
+    /// scoring; a wholly asleep hour then has no samples and is simply not drawn, a half-asleep one is
+    /// scored on its awake part. Imported sessions first, computed ones when none are imported (#1150).
+    @MainActor
+    static func sleepWindows(repo: Repository, from: Int, to: Int) async -> [(start: Int, end: Int)] {
+        var sessions = await repo.sleepSessions(from: from - 86_400, to: to, limit: 50)
+        if sessions.isEmpty { sessions = await repo.computedSleepSessions(from: from - 86_400, to: to, limit: 50) }
+        return sessions.filter { $0.endTs > from && $0.startTs < to }.map { ($0.startTs, $0.endTs) }
+    }
+
+    /// `xs` without the samples that fall inside a sleep window.
+    nonisolated static func awake<T>(_ xs: [T], sleep: [(start: Int, end: Int)], ts: (T) -> Int) -> [T] {
+        guard !sleep.isEmpty else { return xs }
+        return xs.filter { s in let t = ts(s); return !sleep.contains { t >= $0.start && t < $0.end } }
+    }
+
     /// What the last scoring saw and produced, swapped in as ONE value.
     ///
     /// Separate fields could tear: a second call arriving between two assignments would read one
@@ -79,14 +98,16 @@ enum StressDayCurve {
             return (memo.result, day)
         }
 
-        let hr = await repo.hrSamples(from: from, to: to, limit: 200_000)
+        let sleep = await sleepWindows(repo: repo, from: from, to: to)
+        let hr = awake(await repo.hrSamples(from: from, to: to, limit: 200_000), sleep: sleep) { $0.ts }
         var scored: DaytimeStress.Result = .empty
         if hr.count >= DaytimeStress.minHourHRSamples {
-            let rr = await repo.rrIntervals(from: from, to: to, limit: 200_000)
+            let rr = awake(await repo.rrIntervals(from: from, to: to, limit: 200_000), sleep: sleep) { $0.ts }
             // Wrist accelerometer for the motion gate, so an ambulatory hour reads as exertion rather
             // than as stress. Empty on hardware or imports without gravity, which degrades to no masking
             // exactly as the screen does.
-            let gravity = await repo.gravitySamplesUnion(from: from, to: to, limit: 200_000)
+            let gravity = awake(await repo.gravitySamplesUnion(from: from, to: to, limit: 200_000),
+                                sleep: sleep) { $0.ts }
             let tz = TimeZone.current.secondsFromGMT(for: now)
             let mode = await DaytimeStressMode.selected(
                 repo: repo,

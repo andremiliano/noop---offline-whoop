@@ -16,10 +16,10 @@ public enum GarminBroadcast {
     /// Step-by-step guidance to put a Garmin watch into Broadcast Heart Rate mode so NOOP (and any other
     /// standard-HR app) can read it. Human, US-neutral, no em-dashes. The exact menu path varies a little
     /// by model, so we keep it general and accurate.
-    public static let broadcastHint: [String] = [
-        "On your Garmin watch, press and hold the menu button (or open the controls menu).",
-        "Find Heart Rate or Sensors, then turn on Broadcast Heart Rate.",
-        "While it's broadcasting, your watch shows up here as a regular heart-rate strap.",
-        "Keep the watch awake and not connected to another app, then scan.",
-    ]
+    public static var broadcastHint: [String] { [
+        String(localized: "On your Garmin watch, press and hold the menu button (or open the controls menu)."),
+        String(localized: "Find Heart Rate or Sensors, then turn on Broadcast Heart Rate."),
+        String(localized: "While it's broadcasting, your watch shows up here as a regular heart-rate strap."),
+        String(localized: "Keep the watch awake and not connected to another app, then scan."),
+    ] }
 }

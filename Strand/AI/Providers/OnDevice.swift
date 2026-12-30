@@ -138,25 +138,21 @@ struct OnDeviceClient: AIProviderClient {
 @available(iOS 26.0, macOS 26.0, *)
 @Generable
 private struct GeneratedBriefAction {
-    @Guide(description: "One or two words naming the action, such as Train, Recover or Fuel. Plain text.")
+    @Guide(description: "One or two words naming the action, such as Train, Recover or Walk. Plain text.")
     var title: String
-    @Guide(description: "One short sentence with a concrete action for today. Plain text, no asterisks.")
+    @Guide(description: "One short sentence with a concrete action for today that follows today's verdict: a session, a duration, an intensity from the effort target or a time. It must rest on a number in the data. Durations in steps of 5 minutes. Never monitor or track. Nothing about bedtime. Plain text, no asterisks.")
     var detail: String
 }
 
 @available(iOS 26.0, macOS 26.0, *)
 @Generable
 private struct GeneratedBrief {
-    @Guide(description: "A verdict in plain words, under eight words, with no numbers. Plain text.")
+    @Guide(description: "A verdict in plain words, under eight words, with no numbers, agreeing with today's verdict in the data. Plain text.")
     var headline: String
-    @Guide(description: "One sentence on why, citing at most two numbers from the data. Plain text, no asterisks.")
+    @Guide(description: "One sentence on the biggest change against the usual (from the Against your usual line) and its likely cause from the data, such as a late workout or short sleep. If every figure there is usual, say last night was a normal one and what that allows today. Never call today's effort or steps low, the day is not over. Do not just list figures. Plain text, no asterisks.")
     var readiness: String
     @Guide(description: "Two or three actions for today.", .count(2...3))
     var today: [GeneratedBriefAction]
-    @Guide(description: "Up to three short things that moved against the usual, each under twelve words, not repeating the actions. Plain text.", .count(0...3))
-    var watch: [String]
-    @Guide(description: "One sentence about tonight's sleep. Plain text.")
-    var tonight: String
 }
 #endif
 
@@ -176,8 +172,7 @@ enum OnDeviceBrief {
                 let g = reply.content
                 return CoachBriefContent(
                     headline: g.headline, readiness: g.readiness,
-                    today: g.today.map { .init(title: $0.title, detail: $0.detail) },
-                    watch: g.watch, tonight: g.tonight)
+                    today: g.today.map { .init(title: $0.title, detail: $0.detail) })
             } catch {
                 throw AICoachError.onDevice("The on-device model could not write the brief: \(error.localizedDescription)")
             }

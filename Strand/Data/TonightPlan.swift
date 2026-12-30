@@ -6,7 +6,7 @@ import StrandAnalytics
 ///
 /// Nothing new is scored. The need is the Sleep tab's own: the sleep-debt ledger's base need, plus the
 /// debt it says to add tonight (`SleepDebtLedgerCard`: "Add about … to your base sleep target
-/// tonight"), with the same on-target deadband. The wake time is the one the wind-down reminder
+/// tonight"), with the same on-target deadband and the same nightly cap. The wake time is the one the wind-down reminder
 /// schedules from when the wearer has set one, so the bedtime shown and the reminder that fires are
 /// worked out from one setting; otherwise it is the wearer's usual wake time, the median end of their
 /// recent main sleeps, and the card says which it used.
@@ -44,8 +44,19 @@ enum TonightPlan {
         return ends.count % 2 == 1 ? ends[mid] : (ends[mid - 1] + ends[mid]) / 2
     }
 
+    /// The most debt one night is asked to repay, in minutes. General advice is an extra hour or so a
+    /// night until caught up, not the whole debt at once; the ledger carries what is left.
+    static let maxMakeUpMin = 60.0
+
+    /// The part of the ledger's debt to add tonight: 0 on target, never more than `maxMakeUpMin`.
+    static func makeUpMin(_ ledger: SleepDebtLedger) -> Double {
+        guard ledger.isDebt, ledger.magnitudeMin >= SleepDebt.onTargetBandMin else { return 0 }
+        return min(ledger.magnitudeMin, maxMakeUpMin)
+    }
+
     struct Plan: Equatable {
-        /// Sleep to aim for tonight, in minutes: `baseMin + makeUpMin`.
+        /// Sleep to aim for tonight, in minutes: `baseMin + makeUpMin` to the nearest quarter hour. It is an
+        /// estimate, and "9h 31m" claims a precision it does not have.
         let needMin: Double
         /// The ledger's base need.
         let baseMin: Double
@@ -68,10 +79,13 @@ enum TonightPlan {
     static func plan(ledger: SleepDebtLedger?, wakeMinutes: ((Int) -> Int)?, usualWake: Int? = nil,
                      now: Date, calendar: Calendar = .current) -> Plan? {
         guard let ledger else { return nil }
-        let makeUp = ledger.isDebt && ledger.magnitudeMin >= SleepDebt.onTargetBandMin ? ledger.magnitudeMin : 0
-        let need = ledger.needMin + makeUp
+        let makeUp = makeUpMin(ledger)
+        let need = ((ledger.needMin + makeUp) / 15).rounded() * 15
         let source: WakeSource? = wakeMinutes != nil ? .setting : (usualWake != nil ? .usual : nil)
-        let minutes: ((Int) -> Int)? = wakeMinutes ?? usualWake.map { usual in { _ in usual } }
+        let minutes: ((Int) -> Int)? = wakeMinutes ?? usualWake.map { usual in
+            let rounded = Int((Double(usual) / 5).rounded()) * 5   // a habit, not an alarm
+            return { _ in rounded }
+        }
         let wake = minutes.flatMap { nextWake(after: now, wakeMinutes: $0, calendar: calendar) }
         return Plan(needMin: need, baseMin: ledger.needMin, makeUpMin: makeUp, wake: wake,
                     wakeSource: wake == nil ? nil : source,
@@ -87,5 +101,25 @@ enum TonightPlan {
             if let t = calendar.date(byAdding: .minute, value: minutes, to: day), t > now { return t }
         }
         return nil
+    }
+}
+
+@MainActor
+extension TonightPlan {
+    /// Tonight's plan over the Sleep tab's `ledger`: waking at the wind-down setting's time when it is on,
+    /// else at the usual wake time. The one resolver Today, the Sleep widget and Coach share.
+    static func current(ledger: SleepDebtLedger?, repo: Repository, now: Date = Date()) -> Plan? {
+        plan(ledger: ledger,
+             wakeMinutes: WindDownNudge.isEnabled ? { WindDownNudge.wakeMinutes(forWeekday: $0) } : nil,
+             usualWake: usualWakeMinutes(repo.sleeps.map { ($0.startTs, $0.endTs) }), now: now)
+    }
+
+    /// The same for a screen that has not built the Sleep model. Motion only draws charts, so it is left out.
+    static func current(repo: Repository) async -> Plan? {
+        let model = SleepModel.build(SleepModelInputs(
+            days: repo.days, sleeps: repo.sleeps, allSessions: await repo.allSleepSessions(),
+            importedSleep: repo.importedSleep, habitualMidsleepSec: await repo.habitualMidsleepSec(),
+            motionByStart: [:]))
+        return current(ledger: model?.sleepDebtLedger, repo: repo)
     }
 }

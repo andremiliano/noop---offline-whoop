@@ -156,8 +156,8 @@ private struct StrapSetupRow: View {
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
-        case .toggle(_, let place, let control), .choice(_, _, let place, let control):
-            link(to: place, label: "\(place.title) › \(control)")
+        case .toggle(let key, let place, let control), .choice(let key, _, let place, let control):
+            link(to: place, label: "\(place.title) › \(control)", key: key)
         case .builtIn(let place):
             if let place { link(to: place, label: place.title) }
         }
@@ -165,9 +165,9 @@ private struct StrapSetupRow: View {
 
     /// A closure-destination link, not a `TabRoute` value: this is a deeper hop, and the guide is also
     /// reachable from Settings, whose stack registers no `TabRoute` destinations.
-    private func link(to place: StrapSetupGuide.Place, label: String) -> some View {
+    private func link(to place: StrapSetupGuide.Place, label: String, key: String = "") -> some View {
         NavigationLink {
-            Self.destination(for: place)
+            Self.destination(for: place, key: key)
         } label: {
             HStack(spacing: NoopMetrics.space2) {
                 Text(verbatim: label)
@@ -185,9 +185,10 @@ private struct StrapSetupRow: View {
     }
 
     /// The screen that owns a control: the same views More pushes for these entries.
-    @ViewBuilder static func destination(for place: StrapSetupGuide.Place) -> some View {
+    /// For Settings, `key` picks the page that holds the control.
+    @ViewBuilder static func destination(for place: StrapSetupGuide.Place, key: String = "") -> some View {
         switch place {
-        case .settings:   SettingsView()
+        case .settings:   SettingsView(page: SettingsPage.holding(key: key))
         case .testCentre: TestCentreView()
         case .alarms:     SmartAlarmView()
         }

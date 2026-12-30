@@ -16,6 +16,7 @@ import WhoopStore
 /// Hours vs Needed, Restorative, Respiratory, Sleep Debt), each with its sparkline + typical caption,
 /// rendered from the shared [SleepModel].
 struct NightDetailCard: View {
+    @EnvironmentObject private var repo: Repository
     let model: SleepModel
 
     private let tileColumns = [GridItem(.adaptive(minimum: 168), spacing: NoopMetrics.gap)]
@@ -26,6 +27,7 @@ struct NightDetailCard: View {
         // repo.days/repo.sleeps) — here we only read the memoized results.
         let perf  = model.performance
         let eff   = model.efficiency
+        let nightEff = model.night.efficiencyPct(todayEfficiency: repo.today?.efficiency)
         let cons  = model.consistency
         let need  = model.hoursVsNeeded
         let rest  = model.restorative
@@ -61,8 +63,10 @@ struct NightDetailCard: View {
 
                 StatTile(
                     label: "Efficiency",
-                    value: pctValue(eff.latest),
-                    caption: tileCaption(latestDay: eff.latestDay, latest: eff.latest,
+                    // The night's own figure, the same resolver as the Stage Breakdown subtitle; the
+                    // sparkline and typical stay the daily series.
+                    value: pctValue(nightEff),
+                    caption: tileCaption(latestDay: eff.latestDay, latest: nightEff,
                                          typical: eff.typical, suffix: "%"),
                     accent: StrandPalette.statusPositive,
                     sparkline: spark(eff.series),

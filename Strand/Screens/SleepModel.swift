@@ -24,6 +24,25 @@ struct Stages {
     var asleep: Double { light + deep + rem }
 }
 
+extension DailyMetric {
+    /// Efficiency as a percent. Strap nights store a 0-1 fraction and some imports a percent.
+    var efficiencyPct: Double? { efficiency.map { $0 <= 1 ? $0 * 100 : $0 } }
+}
+
+/// The ONE efficiency resolver for a displayed night (#sleep two-readouts): the Stage Breakdown subtitle,
+/// the WHOOP-look hero row and the Night detail tile all print this, so they cannot disagree. Prefers the
+/// stored session value, then today's daily figure, else asleep / time-in-bed.
+extension Night {
+    func efficiencyPct(todayEfficiency: Double?) -> Double? {
+        if let stored = session.efficiency ?? todayEfficiency {
+            return stored <= 1.0 ? stored * 100 : stored
+        }
+        let bed = timeInBed
+        guard bed > 0 else { return nil }
+        return Swift.min(100, stages.asleep / bed * 100)
+    }
+}
+
 struct Night {
     let session: CachedSleepSession
     let stages: Stages
@@ -367,21 +386,16 @@ extension SleepModel {
         mean(days.compactMap { $0[keyPath: key] }.filter { $0 > 0 })
     }
 
-    /// The personal sleep need (minutes): mean asleep, but never below a 7.5h floor so
-    /// debt/performance read sensibly even for a chronically short sleeper.
-    static func sleepNeedMin(days: [DailyMetric]) -> Double {
-        Swift.max(450, typicalTotalMin(days: days) ?? 450)   // 450 min = 7.5h
-    }
-
-    /// The NORMATIVE per-user sleep need (minutes) the DEBT surfaces measure against — the
+    /// The per-user sleep need (minutes) every sleep surface measures against — the
     /// population-anchored, age-floored, upper-quartile `personalizedNeedHours`, the SAME estimator
-    /// Rest/Intelligence score against. Deliberately NOT the descriptive `sleepNeedMin` (mean total
-    /// sleep): the mean drifts DOWN toward a chronic under-sleeper's own deficit and quietly erases
+    /// Rest/Intelligence score against. Deliberately NOT the mean total
+    /// sleep: the mean drifts DOWN toward a chronic under-sleeper's own deficit and quietly erases
     /// their debt, whereas the upper-quartile floored at the ~8 h adult target only adjusts UP for
     /// genuine long sleepers. Age isn't plumbed to this screen (age: nil → adult target); wiring it
     /// would only raise it for under-18s. One need across every debt surface, agreeing with the engine.
-    /// (#242; need-unification from #464 by @vishk23. The descriptive `sleepNeedMin` still drives the
-    /// non-debt "hours vs needed" performance tile.)
+    /// (#242; need-unification from #464 by @vishk23.) "Hours vs Needed"
+    /// reads it too: against the mean, an average night always scored about 100% while Tonight asked
+    /// for more sleep on the same screen.
     static func debtNeedMin(days: [DailyMetric]) -> Double {
         AnalyticsEngine.Rest.personalizedNeedHours(
             nightlyHours: days.compactMap { $0.totalSleepMin.map { $0 / 60.0 } },
@@ -435,7 +449,8 @@ extension SleepModel {
     }
 
     /// Consistency: prefer the imported sleep_consistency series when it covers the latest night;
-    /// else the APPROXIMATE rolling bedtime-spread score.
+    /// else the APPROXIMATE rolling bedtime-spread score over MAIN sleeps only. A nap's start is not a
+    /// bedtime: one at 11:00 or 17:30 sits hours from the usual onset and alone drove the score to 0%.
     static func consistencySeries(days: [DailyMetric], sleeps: [CachedSleepSession],
                                   importedSleep: [String: ImportedSleepFigures]) -> Metric {
         let imported = importedSleep
@@ -451,7 +466,13 @@ extension SleepModel {
             if m < 12 * 60 { m += 24 * 60 }   // wrap evening onsets into one continuous scale
             return m
         }
-        let mins = sleeps.map(bedMinutes)
+        // One bedtime a day: the longest block ending that day, when it is long enough to be a night.
+        let mainByDay = Dictionary(grouping: sleeps.filter { $0.endTs - $0.effectiveStartTs >= TonightPlan.mainSleepMinSeconds }) {
+            cal.startOfDay(for: Date(timeIntervalSince1970: TimeInterval($0.endTs)))
+        }
+        let mins = mainByDay.sorted { $0.key < $1.key }
+            .compactMap { $0.value.max { ($0.endTs - $0.effectiveStartTs) < ($1.endTs - $1.effectiveStartTs) } }
+            .map(bedMinutes)
         guard mins.count >= 3 else { return (nil, nil, nil, []) }
         var scores: [Double] = []
         for i in mins.indices {
@@ -467,10 +488,10 @@ extension SleepModel {
     }
 
     /// Hours vs needed % = asleep / need. The imported sleep_need_min wins per day; else the
-    /// APPROXIMATE personal-mean need.
+    /// personal need the debt surfaces and Tonight use (`debtNeedMin`).
     static func hoursVsNeededSeries(days: [DailyMetric], importedSleep: [String: ImportedSleepFigures]) -> Metric {
         let imported = importedSleep
-        let fallbackNeed = sleepNeedMin(days: days)
+        let fallbackNeed = debtNeedMin(days: days)
         return metric(days: days) { d in
             guard let asleep = d.totalSleepMin, asleep > 0 else { return nil }
             let need = imported[d.day]?.needMin ?? fallbackNeed
@@ -539,6 +560,18 @@ extension SleepModel {
     /// Build every expensive derivation exactly once, as a pure function of `inputs`. Returns nil when
     /// there is no usable latest night (the caller renders the empty state). This is the former
     /// `SleepView.buildModel()` body, re-expressed over explicit inputs. (#940)
+    /// The merged night that ended on the logical day `dayKey`, decoded the same way the Sleep tab's ◀/▶
+    /// browse decodes it, for Today when it shows a past day. nil when no night ended that day.
+    @MainActor static func night(endingOn dayKey: String, _ inputs: SleepModelInputs) -> Night? {
+        let navSessions = inputs.allSessions.isEmpty ? inputs.sleeps : inputs.allSessions
+        let groups = navDays(navSessions: navSessions)
+        guard let i = groups.firstIndex(where: { g in
+            g.last.map { Repository.logicalDayKey(Date(timeIntervalSince1970: TimeInterval($0.endTs))) } == dayKey
+        }) else { return nil }
+        return decodedNight(at: i, navDays: groups, habitualMidsleepSec: inputs.habitualMidsleepSec,
+                            motionByStart: inputs.motionByStart)
+    }
+
     static func build(_ inputs: SleepModelInputs) -> SleepModel? {
         // Replicate `navSessions`: fall back to the one-per-night list until the fuller list loads.
         let navSessions = inputs.allSessions.isEmpty ? inputs.sleeps : inputs.allSessions

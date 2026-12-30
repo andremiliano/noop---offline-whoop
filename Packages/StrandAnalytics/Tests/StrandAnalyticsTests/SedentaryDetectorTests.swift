@@ -197,6 +197,53 @@ final class SedentaryDetectorTests: XCTestCase {
         XCTAssertFalse(d.shouldBuzz, "the user got up and walked — the stale bout must not re-buzz")
     }
 
+    /// 30 min sitting then a short walk: the bout ended minutes ago, so the wearer is up. Before
+    /// `stillSeatedS` this nudged for up to 20 minutes after they stood.
+    func testShortWalkAfterSittingDoesNotNudge() {
+        var g: [GravitySample] = []
+        var t = 0
+        while t <= 30 * 60 { g.append(gravS(t, (t / cad) % 2 == 0 ? 0.0 : 0.02)); t += cad }
+        while t <= 36 * 60 { g.append(gravS(t, (t / cad) % 2 == 0 ? 0.0 : 0.5)); t += cad }
+        let cfg = SedentaryConfig(enabled: true, notificationsMasterOn: true, thresholdMinutes: 15,
+                                  activeHoursEnabled: false, quietHoursEnabled: false, onlyWhenWorn: false)
+        let d = SedentaryDetector.evaluate(g, state: .initial, config: cfg, worn: true,
+                                           nowSec: g.last!.ts, tzOffsetSec: 0)
+        XCTAssertFalse(d.shouldBuzz)
+    }
+
+    /// Lying still asleep, or walking with a steady wrist, clips the bout: only the stretch after
+    /// `notSedentarySince` counts toward the threshold.
+    func testNotSedentarySinceClipsTheBout() {
+        var g: [GravitySample] = []
+        var t = 0
+        while t <= 60 * 60 { g.append(gravS(t, (t / cad) % 2 == 0 ? 0.0 : 0.02)); t += cad }
+        let cfg = SedentaryConfig(enabled: true, notificationsMasterOn: true, thresholdMinutes: 45,
+                                  activeHoursEnabled: false, quietHoursEnabled: false, onlyWhenWorn: false)
+        let now = g.last!.ts
+        func run(_ since: Int?) -> Bool {
+            SedentaryDetector.evaluate(g, state: .initial, config: cfg, worn: true, nowSec: now,
+                                       tzOffsetSec: 0, notSedentarySince: since).shouldBuzz
+        }
+        XCTAssertTrue(run(nil))
+        XCTAssertFalse(run(50 * 60), "woke / walked 10 min ago")
+        XCTAssertTrue(run(10 * 60), "50 min seated since")
+    }
+
+    func testLastWalkTsNeedsThirtyStepsInAMinute() {
+        // 1 Hz counter: 10 steps over the first minute (shuffling), then 40 over a minute (walking).
+        var steps: [StepSample] = []
+        var c = 0
+        for s in 0...300 {
+            if s <= 60, s % 6 == 0 { c += 1 }
+            if s > 200, s <= 240 { c += 1 }
+            steps.append(StepSample(ts: s, counter: c))
+        }
+        XCTAssertEqual(SedentaryDetector.lastWalkTs(Array(steps.prefix(150))), nil)
+        let last = SedentaryDetector.lastWalkTs(steps)
+        XCTAssertNotNil(last)
+        XCTAssertTrue((240...300).contains(last!), "walk ends near 240 s, got \(last!)")
+    }
+
     func testRespectsDisabledFlag() {
         var sit: [GravitySample] = []
         var t = 0

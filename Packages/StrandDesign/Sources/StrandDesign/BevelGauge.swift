@@ -48,7 +48,7 @@ public struct BevelGauge: View {
         stateText: String? = nil,
         supporting: String? = nil,
         diameter: CGFloat = 200,
-        lineWidth: CGFloat = 16,
+        lineWidth: CGFloat = StrandPalette.isWhoop ? 10 : 16,
         showsLabel: Bool = true,
         animatedFraction: Double,
         bloomActive: Bool = true

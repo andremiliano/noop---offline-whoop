@@ -260,24 +260,71 @@ object WorkoutEditing {
         val kept = ArrayList<WorkoutRow>(input.size)
         // sportKey -> indices into `kept` for that sport, in insertion order (preserves first-match semantics).
         val bySport = HashMap<String, ArrayList<Int>>()
+        // start minute -> indices into `kept`, for the cross-sport health-store echo match below.
+        val byMinute = HashMap<Long, ArrayList<Int>>()
         for (row in input) {
-            val bucket = bySport.getOrPut(sportKey(row.sport)) { ArrayList() }
-            var merged = false
-            for (idx in bucket) {
-                if (overlapsInTime(kept[idx], row)) { // same sport guaranteed by the bucket
-                    val winner = preferred(kept[idx], row)
-                    if (onMerge != null) onMerge(winner, if (winner === kept[idx]) row else kept[idx])
-                    kept[idx] = winner
-                    merged = true
-                    break
-                }
+            val key = sportKey(row.sport)
+            val bucket = bySport.getOrPut(key) { ArrayList() }
+            var target: Int? = bucket.firstOrNull { overlapsInTime(kept[it], row) } // same sport by the bucket
+            if (target == null) {
+                val m = Math.floorDiv(row.startTs, 60L)
+                target = (m - 1..m + 1).flatMap { byMinute[it] ?: emptyList() }.sorted()
+                    .firstOrNull { isHealthEcho(kept[it], row) }
             }
-            if (!merged) {
+            if (target != null) {
+                val idx: Int = target
+                val before = kept[idx]
+                val winner = preferred(before, row)
+                if (onMerge != null) onMerge(winner, if (winner === before) row else before)
+                kept[idx] = winner
+                // A cross-sport merge can keep the other row's sport or start: move the slot to the indexes
+                // that now describe it, in index order, so lookups still return the earliest kept match.
+                val fromKey = sportKey(before.sport)
+                val toKey = sportKey(winner.sport)
+                if (fromKey != toKey) {
+                    bySport[fromKey]?.remove(idx)
+                    insertSorted(bySport.getOrPut(toKey) { ArrayList() }, idx)
+                }
+                val fromMin = Math.floorDiv(before.startTs, 60L)
+                val toMin = Math.floorDiv(winner.startTs, 60L)
+                if (fromMin != toMin) {
+                    byMinute[fromMin]?.remove(idx)
+                    insertSorted(byMinute.getOrPut(toMin) { ArrayList() }, idx)
+                }
+            } else {
                 bucket.add(kept.size)
+                byMinute.getOrPut(Math.floorDiv(row.startTs, 60L)) { ArrayList() }.add(kept.size)
                 kept.add(row)
             }
         }
         return kept
+    }
+
+    private fun insertSorted(list: ArrayList<Int>, value: Int) {
+        val at = list.indexOfFirst { it > value }
+        if (at < 0) list.add(value) else list.add(at, value)
+    }
+
+    /** How far apart two starts may be for a health-store row to be a NOOP session coming back. Mirrors Swift. */
+    const val HEALTH_ECHO_START_TOLERANCE_SEC = 60L
+
+    /**
+     * True when one row is a health-store import and the other a NOOP-recorded session (manual, detected or
+     * strap) that started within [HEALTH_ECHO_START_TOLERANCE_SEC] of it and covers the same window: the same
+     * session, whatever each calls the sport. Another app writing NOOP's workout back into the health store
+     * hands it back renamed ("Treadmill run" as "Running", "Strength" as "Workout"), which the same-sport rule
+     * could never pair, so both showed. Twin of Swift `WorkoutSource.isHealthEcho`.
+     */
+    fun isHealthEcho(a: WorkoutRow, b: WorkoutRow): Boolean {
+        val aImport = classify(a.source) == WorkoutSource.APPLE
+        val bImport = classify(b.source) == WorkoutSource.APPLE
+        if (aImport == bImport) return false
+        val native = if (aImport) b else a
+        when (classify(native.source)) {
+            WorkoutSource.MANUAL, WorkoutSource.DETECTED, WorkoutSource.WHOOP -> Unit
+            else -> return false
+        }
+        return kotlin.math.abs(a.startTs - b.startTs) <= HEALTH_ECHO_START_TOLERANCE_SEC && overlapsInTime(a, b)
     }
 
     /** A short, source-only descriptor of a row for the Workouts test-mode dedup trace. Mirrors Swift. */

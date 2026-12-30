@@ -39,6 +39,19 @@ public enum ManualWorkoutRescore {
         (currentKcal ?? 0) <= underScoredKcalThreshold
     }
 
+    /// Was this session recorded by the app, not typed in? A typed row has no peak heart rate, and a kcal
+    /// that went through the edit sheet is a whole number; both are the wearer's own and are left alone.
+    public static func isRecorded(maxHr: Int?, kcal: Double?) -> Bool {
+        maxHr != nil && (kcal.map { $0 != $0.rounded() } ?? true)
+    }
+
+    /// Did the live heart rate cover only part of the session? True when the strap's own record gives at
+    /// least a fifth more energy, well past the small differences between the two recordings.
+    public static func wasHalfCaptured(_ scored: Scored, storedKcal: Double?) -> Bool {
+        guard let fresh = scored.kcal, scored.strain != nil else { return false }
+        return fresh > (storedKcal ?? 0) * 1.2 + improvementMarginKcal
+    }
+
     /// Recompute avg/peak HR, strain and calories from `windowSamples` (the HR now stored for the
     /// workout's [start, end]). Returns nil when there are too few samples to score meaningfully — i.e.
     /// nothing better than what we already had.

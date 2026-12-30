@@ -159,19 +159,21 @@ public struct WeeklyDigest: Equatable, Sendable {
     public let sleepConsistencySD: Double?
     /// Strain-vs-recovery balance read for the week (see `BalanceRead`).
     public let balance: BalanceRead
-    /// 1–2 plain-English focal points, most salient first.
-    public let focalPoints: [String]
+    /// 1–2 focal points, most salient first, as facts: the app words them in the reader's language.
+    public let focus: [WeeklyFocus]
+    /// The same in plain English.
+    public var focalPoints: [String] { focus.map(\.sentence) }
 
     public init(weekStart: String, weekEnd: String, metrics: [WeeklyMetricSummary],
                 daysWithData: Int, sleepConsistencySD: Double?, balance: BalanceRead,
-                focalPoints: [String]) {
+                focus: [WeeklyFocus]) {
         self.weekStart = weekStart
         self.weekEnd = weekEnd
         self.metrics = metrics
         self.daysWithData = daysWithData
         self.sleepConsistencySD = sleepConsistencySD
         self.balance = balance
-        self.focalPoints = focalPoints
+        self.focus = focus
     }
 
     /// Look up one metric's summary.
@@ -182,6 +184,38 @@ public struct WeeklyDigest: Equatable, Sendable {
     /// True when no metric carried a single reading this week (caller can show an
     /// empty state instead of a digest).
     public var isEmpty: Bool { daysWithData == 0 }
+}
+
+/// One focal point of the week.
+public enum WeeklyFocus: Equatable, Sendable {
+    /// `magnitude` is ready to show ("20%", "3.1 bpm"); `goodness` is 1 good, -1 worth a look, 0 neither.
+    case mover(metric: WeeklyMetric, up: Bool, magnitude: String, thisAverage: Int, lastAverage: Int, goodness: Int)
+    case balance(BalanceRead)
+    case thinWeek(days: Int)
+    case thinLastWeek(days: Int)
+    case steadyRest(points: String)
+    case steady
+
+    public var sentence: String {
+        switch self {
+        case let .mover(metric, up, magnitude, thisAverage, lastAverage, goodness):
+            let frame = goodness > 0 ? ", a good sign" : (goodness < 0 ? ", worth a look" : "")
+            return "\(metric.label) is \(up ? "up" : "down") \(magnitude) week over week"
+                + " (avg \(thisAverage) vs \(lastAverage))\(frame)."
+        case let .balance(read):
+            return read.sentence
+        case let .thinWeek(days):
+            return "Only \(days) \(days == 1 ? "day" : "days") into this week so far, too early to "
+                + "call a week-over-week trend yet."
+        case let .thinLastWeek(days):
+            return "Last week only had \(days) \(days == 1 ? "day" : "days") of data, so week-over-week "
+                + "changes are rough, not a trend."
+        case let .steadyRest(points):
+            return "A steady week: Rest held even (±\(points) pts) and nothing moved much."
+        case .steady:
+            return "A steady week: no metric moved meaningfully from last week."
+        }
+    }
 }
 
 /// How this week's Effort (strain) sat against this week's Charge (recovery).
@@ -279,7 +313,7 @@ public enum WeeklyDigestEngine {
         return WeeklyDigest(
             weekStart: monday, weekEnd: sunday, metrics: summaries,
             daysWithData: (daysSeen ?? []).count, sleepConsistencySD: restConsistency,
-            balance: balance, focalPoints: focal)
+            balance: balance, focus: focal)
     }
 
     // MARK: - Balance read
@@ -320,7 +354,7 @@ public enum WeeklyDigestEngine {
     static func focalPoints(summaries: [WeeklyMetricSummary],
                             balance: BalanceRead,
                             consistencySD: Double?,
-                            effortDisplayFactor: Double = 1.0) -> [String] {
+                            effortDisplayFactor: Double = 1.0) -> [WeeklyFocus] {
         // Rank movers by |normalised move|, significant (enough days) first.
         let movers = summaries
             .filter { $0.weekOverWeek.current.n >= minDaysForFocus
@@ -328,17 +362,17 @@ public enum WeeklyDigestEngine {
                    && abs($0.normalisedMove) >= focusThreshold }
             .sorted { abs($0.normalisedMove) > abs($1.normalisedMove) }
 
-        var lines: [String] = []
+        var lines: [WeeklyFocus] = []
 
         if let top = movers.first {
-            lines.append(moverSentence(top, effortDisplayFactor: effortDisplayFactor))
+            lines.append(mover(top, effortDisplayFactor: effortDisplayFactor))
         }
 
         // Supporting line: prefer a non-trivial balance read, else the 2nd mover.
         if balance == .overreaching || balance == .underloaded {
-            lines.append(balance.sentence)
+            lines.append(.balance(balance))
         } else if movers.count >= 2 {
-            lines.append(moverSentence(movers[1], effortDisplayFactor: effortDisplayFactor))
+            lines.append(mover(movers[1], effortDisplayFactor: effortDisplayFactor))
         }
 
         // Nothing cleared the mover bar. Distinguish three very different reasons:
@@ -355,47 +389,34 @@ public enum WeeklyDigestEngine {
             let currentDays = summaries.map { $0.weekOverWeek.current.n }.max() ?? 0
             let prevDays = summaries.map { $0.weekOverWeek.previous.n }.max() ?? 0
             if currentDays >= 1 && currentDays < minDaysForFocus {
-                let dayWord = currentDays == 1 ? "day" : "days"
-                lines.append("Only \(currentDays) \(dayWord) into this week so far, too early to "
-                    + "call a week-over-week trend yet.")
+                lines.append(.thinWeek(days: currentDays))
             } else if currentDays >= minDaysForFocus, prevDays >= 1, prevDays < minDaysForFocus {
-                let dayWord = prevDays == 1 ? "day" : "days"
-                lines.append("Last week only had \(prevDays) \(dayWord) of data, so week-over-week "
-                    + "changes are rough, not a trend.")
+                lines.append(.thinLastWeek(days: prevDays))
             } else if let sd = consistencySD, sd <= 6.0 {
-                lines.append("A steady week: Rest held even (±\(round1(sd)) pts) and nothing moved much.")
+                lines.append(.steadyRest(points: "\(round1(sd))"))
             } else {
-                lines.append("A steady week: no metric moved meaningfully from last week.")
+                lines.append(.steady)
             }
         }
 
         return Array(lines.prefix(2))
     }
 
-    /// Render one mover as a plain-English sentence, the way BehaviorInsights.sentence
-    /// renders an effect. Folds in good/bad framing (a Charge rise is "up — good", a
+    /// One mover as a focal point. Folds in good/bad framing (a Charge rise is "up — good", a
     /// Resting HR rise is "up — worth a look"). `effortDisplayFactor` rescales the
     /// EFFORT averages (and its pts fallback) for display only — % is scale-invariant.
-    static func moverSentence(_ s: WeeklyMetricSummary,
-                              effortDisplayFactor: Double = 1.0) -> String {
+    static func mover(_ s: WeeklyMetricSummary,
+                      effortDisplayFactor: Double = 1.0) -> WeeklyFocus {
         let f = s.metric == .effort ? effortDisplayFactor : 1.0
-        let directionWord = s.wowDelta > 0 ? "up" : (s.wowDelta < 0 ? "down" : "flat")
         let magnitude: String
         if let pct = s.weekOverWeek.pctChange, abs(pct) >= 1 {
             magnitude = "\(roundedInt(abs(pct)))%"
         } else {
             magnitude = "\(round1(abs(s.wowDelta) * f))\(s.metric.unit.isEmpty ? " pts" : " " + s.metric.unit)"
         }
-        let frame: String
-        switch s.wowGoodness {
-        case 1:  frame = ", a good sign"
-        case -1: frame = ", worth a look"
-        default: frame = ""
-        }
-        let thisAvg = roundedInt(s.thisWeek.mean * f)
-        let lastAvg = roundedInt(s.weekOverWeek.previous.mean * f)
-        return "\(s.metric.label) is \(directionWord) \(magnitude) week over week"
-            + " (avg \(thisAvg) vs \(lastAvg))\(frame)."
+        return .mover(metric: s.metric, up: s.wowDelta > 0, magnitude: magnitude,
+                      thisAverage: roundedInt(s.thisWeek.mean * f),
+                      lastAverage: roundedInt(s.weekOverWeek.previous.mean * f), goodness: s.wowGoodness)
     }
 
     // MARK: - Range extraction
@@ -508,7 +529,7 @@ public enum WeeklyDigestEngine {
         }
         return WeeklyDigest(weekStart: weekStart, weekEnd: weekEnd, metrics: summaries,
                             daysWithData: 0, sleepConsistencySD: nil,
-                            balance: .insufficient, focalPoints: [])
+                            balance: .insufficient, focus: [])
     }
 
     // MARK: - Formatting helpers (mirror BehaviorInsights)

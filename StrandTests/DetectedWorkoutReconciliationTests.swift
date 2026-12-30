@@ -6,7 +6,7 @@ import StrandAnalytics
 @testable import Strand
 
 /// #1735/#2187: the analytics detector may enrich workouts the user already logged, but the opt-in
-/// confirmation card is the only path that creates a new visible automatic workout. A scoring pass must
+/// automatic workouts (`Repository+AutoWorkout`) are the only path that creates a new visible one. A scoring pass must
 /// therefore preserve legacy `sport="detected"` history verbatim, avoid inserting a fresh generic row,
 /// and keep the useful overlap backfill for real manual/imported sessions.
 @MainActor
@@ -24,7 +24,7 @@ final class DetectedWorkoutReconciliationTests: XCTestCase {
             RescoreBackgroundScheduler.lastPassSecondsKey, DayCycleMode.storageKey,
             PuffinExperiment.experimentalSleepV2Key, PuffinExperiment.motionAwareWakeKey,
             PuffinExperiment.autoDetectWorkoutsKey,
-            WorkoutSource.dismissedDefaultsKey,
+            WorkoutSource.dismissedDefaultsKey, AutoWorkoutLog.key, "autoWorkout.features.v1",
             "testcentre.active.workouts", "testcentre.active.master",
         ]
         let saved = keys.map { ($0, defaults.object(forKey: $0)) }
@@ -58,27 +58,107 @@ final class DetectedWorkoutReconciliationTests: XCTestCase {
                                     avgBpm: 140, peakBpm: 165, durationMin: 15)
 
         XCTAssertEqual(
-            Repository.selectAutoDetectCandidate(
+            Repository.undismissedCandidates(
                 [older, newer],
                 autoDismissedTokens: ["3000:3900"],
                 detectedDismissedTokens: []),
-            older,
+            [older],
             "an exact dismissal from the confirmation-card store must still suppress its candidate")
 
         XCTAssertEqual(
-            Repository.selectAutoDetectCandidate(
+            Repository.undismissedCandidates(
                 [older, newer],
                 autoDismissedTokens: [],
                 detectedDismissedTokens: ["2990:3910"]),
-            older,
+            [older],
             "an overlapping legacy engine dismissal must suppress a boundary-shifted candidate")
 
-        XCTAssertNil(
-            Repository.selectAutoDetectCandidate(
+        XCTAssertEqual(
+            Repository.undismissedCandidates(
                 [older, newer],
                 autoDismissedTokens: ["3000:3900"],
                 detectedDismissedTokens: ["990:1910"]),
+            [],
             "a candidate dismissed through either historical contract must never reappear")
+    }
+
+    /// The whole way through a store: added once, renamed, removed for good, and brought back by Undo.
+    func testAnAutomaticWorkoutIsSavedOnceAndFollowsTheAnswer() async throws {
+        try await withPreferences {
+            UserDefaults.standard.set(true, forKey: PuffinExperiment.autoDetectWorkoutsKey)
+            let store = try await WhoopStore.inMemory()
+            let start = Int(Date().timeIntervalSince1970) - 3 * 3_600
+            _ = try await store.insert(Streams(hr: (0...(40 * 60)).map { HRSample(ts: start + $0, bpm: 150) }), deviceId: deviceId)
+            let repo = Repository(deviceId: deviceId)
+            repo.setStoreForTesting(store)
+
+            let added = await repo.recordAutoWorkouts()
+            XCTAssertEqual(added.count, 1)
+            let entry = try XCTUnwrap(added.first)
+            var rows = await repo.workoutRows(days: 1)
+            XCTAssertEqual(rows.map(\.sport), [entry.sport])
+            XCTAssertEqual(rows.first?.source, "manual")
+            let again = await repo.recordAutoWorkouts()
+            XCTAssertTrue(again.isEmpty)
+            var waiting = await repo.pendingAutoWorkout()
+            XCTAssertEqual(waiting, entry)
+
+            await repo.setAutoWorkoutType(start: entry.start, sport: "Rowing")
+            rows = await repo.workoutRows(days: 1)
+            XCTAssertEqual(rows.map(\.sport), ["Rowing"], "renamed, not copied")
+            XCTAssertEqual(rows.first?.avgHr, 150)
+            waiting = await repo.pendingAutoWorkout()
+            XCTAssertNil(waiting, "an answered workout is not asked about again")
+
+            let renamed = try XCTUnwrap(AutoWorkoutLog.load().first)
+            await repo.removeAutoWorkout(start: entry.start)
+            rows = await repo.workoutRows(days: 1)
+            XCTAssertTrue(rows.isEmpty)
+            let afterRemoval = await repo.recordAutoWorkouts()
+            XCTAssertTrue(afterRemoval.isEmpty, "a removed workout must not come back at the next sync")
+
+            await repo.restoreAutoWorkout(renamed)
+            rows = await repo.workoutRows(days: 1)
+            XCTAssertEqual(rows.map(\.sport), ["Rowing"])
+            XCTAssertEqual(rows.first?.avgHr, 150, "Undo brings the whole workout back")
+        }
+    }
+
+    /// Half a sync: the heart rate stops mid-workout, so the workout is not added until the rest has arrived.
+    func testAWorkoutStillArrivingIsNotAddedShort() async throws {
+        try await withPreferences {
+            UserDefaults.standard.set(true, forKey: PuffinExperiment.autoDetectWorkoutsKey)
+            let store = try await WhoopStore.inMemory()
+            let start = Int(Date().timeIntervalSince1970) - 4 * 3_600
+            func bank(_ minutes: Range<Int>, _ bpm: Int) async throws {
+                _ = try await store.insert(Streams(hr: (minutes.lowerBound * 60..<minutes.upperBound * 60)
+                    .map { HRSample(ts: start + $0, bpm: bpm) }), deviceId: deviceId)
+            }
+            let repo = Repository(deviceId: deviceId)
+            repo.setStoreForTesting(store)
+            try await bank(0..<30, 150)
+            let early = await repo.recordAutoWorkouts(complete: false)
+            XCTAssertTrue(early.isEmpty)
+            try await bank(30..<60, 150)
+            try await bank(60..<90, 65)
+            let added = await repo.recordAutoWorkouts(complete: false)
+            let entry = try XCTUnwrap(added.first)
+            XCTAssertEqual(Double(entry.end - entry.start) / 60, 60, accuracy: 4)
+
+            // Edited shorter by the wearer: a later scan leaves it alone.
+            let found = await repo.autoWorkoutRow(entry)
+            let old = try XCTUnwrap(found)
+            let edited = WorkoutRow(startTs: old.startTs, endTs: old.endTs - 1_200, sport: old.sport, source: old.source,
+                                    durationS: (old.durationS ?? 0) - 1_200, energyKcal: nil, avgHr: 150, maxHr: nil,
+                                    strain: nil, distanceM: nil, zonesJSON: nil, notes: "mine", steps: nil)
+            repo.noteAutoWorkoutEdited(start: old.startTs, sport: edited.sport)
+            await repo.saveManualWorkout(edited, replacing: old)
+            AutoWorkoutLog.update(start: old.startTs) { $0.end -= 1_200 }
+            _ = await repo.recordAutoWorkouts()
+            let rows = await repo.workoutRows(days: 1)
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertEqual(rows.first?.notes, "mine")
+        }
     }
 
     func testLegacyRowsAreRemovedFromTheirArchivedComputedOwner() async throws {
@@ -177,7 +257,7 @@ final class DetectedWorkoutReconciliationTests: XCTestCase {
             var diagnostics: [String] = []
             repo.workoutsLog = { diagnostics.append($0) }
 
-            let candidate = await repo.autoDetectCandidate(daysBack: 1)
+            let candidate = await repo.autoDetectCandidates(daysBack: 1).first
 
             XCTAssertEqual(candidate?.startSec, start)
             XCTAssertEqual(candidate?.durationMin, 13,
@@ -196,7 +276,7 @@ final class DetectedWorkoutReconciliationTests: XCTestCase {
                 deviceId: deviceId + "-noop", from: start - 1, to: start + 86_400, limit: 100)
             XCTAssertTrue(importedRows.isEmpty)
             XCTAssertTrue(computedRows.isEmpty,
-                          "published and shadow detection must stay read-only until Save")
+                          "looking for workouts must not save any")
         }
     }
 

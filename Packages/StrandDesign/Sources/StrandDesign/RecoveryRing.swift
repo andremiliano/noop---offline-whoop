@@ -47,7 +47,7 @@ public struct RecoveryRing: View {
         score: Double,
         supporting: String? = nil,
         diameter: CGFloat = 240,
-        lineWidth: CGFloat = 14,
+        lineWidth: CGFloat = StrandPalette.isWhoop ? 9 : 14,
         showsLabel: Bool = true,
         showsWordmark: Bool = true,
         showsHover: Bool = true,

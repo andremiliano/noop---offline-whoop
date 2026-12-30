@@ -155,6 +155,25 @@ public enum StressTrace {
         return out
     }
 
+    /// The same series with every unscored hour given a level BETWEEN its scored neighbours (the nearest one at
+    /// either end), so the day can be drawn as one line. For drawing only, and drawn faded: these are not
+    /// readings, so nothing that counts, averages or captions may read them. Unchanged when nothing is scored.
+    public static func bridged(_ series: [StressPoint]) -> [StressPoint] {
+        let scored = series.compactMap { p in p.level.map { (ts: p.ts, level: $0) } }
+        guard !scored.isEmpty else { return series }
+        return series.map { p in
+            guard p.level == nil else { return p }
+            let before = scored.last { $0.ts < p.ts }, after = scored.first { $0.ts > p.ts }
+            let level: Double
+            if let before, let after {
+                level = before.level + (after.level - before.level) * Double(p.ts - before.ts) / Double(after.ts - before.ts)
+            } else {
+                level = (before ?? after ?? scored[0]).level
+            }
+            return StressPoint(ts: p.ts, level: level, moving: p.moving)
+        }
+    }
+
     /// The scored hours sitting in the HIGH band, for the dots the screen puts above the line.
     ///
     /// Mapped through the same placement as `segments`, so a dot lands exactly on its own vertex.

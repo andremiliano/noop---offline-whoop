@@ -194,9 +194,9 @@ struct WatchWorkoutView: View {
     /// Effort. Whole kcal, SF-Rounded, never a fabricated number (a dash until the builder reports any).
     private var statsRow: some View {
         HStack(spacing: 6) {
-            stat("ENERGY", workout.activeKcal.map { "\($0)" } ?? "–", unit: "kcal",
+            stat(String(localized: "ENERGY"), workout.activeKcal.map { "\($0)" } ?? "–", unit: "kcal",
                  tint: StrandPalette.effortColor)
-            stat("AVG HR", workout.avgBpm.map(String.init) ?? "–", unit: "bpm",
+            stat(String(localized: "AVG HR"), workout.avgBpm.map(String.init) ?? "–", unit: "bpm",
                  tint: StrandPalette.metricRose)
         }
     }

@@ -2,6 +2,7 @@ import XCTest
 import WhoopStore
 @testable import Strand
 
+@MainActor
 final class CoachBriefTests: XCTestCase {
 
     // MARK: Reading a provider's reply
@@ -13,8 +14,6 @@ final class CoachBriefTests: XCTestCase {
         let b = CoachBriefContent.parse(raw)
         XCTAssertEqual(b.headline, "Green light")
         XCTAssertEqual(b.today.map(\.title), ["Train", "Fuel"])
-        XCTAssertEqual(b.watch, ["Sleep debt"])
-        XCTAssertEqual(b.tonight, "Bed by 22:30.")
     }
 
     func testToleratesACodeFenceAndProse() {
@@ -77,10 +76,15 @@ final class CoachBriefTests: XCTestCase {
                     exerciseCount: nil)
     }
 
+    /// Noon on a day in October 2026: the glance treats an old newest day as stale, so the fixtures say when "now" is.
+    private func oct(_ d: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: d, hour: 12))!
+    }
+
     func testGlanceComparesTodayWithTheDaysBefore() throws {
         var days = (1...10).map { day(String(format: "2026-10-%02d", $0), recovery: 60, strain: 10, sleepMin: 420, hrv: 50, rhr: 55) }
         days.append(day("2026-10-11", recovery: 85, strain: 12, sleepMin: 480, hrv: 60, rhr: 52))
-        let g = try XCTUnwrap(CoachGlance.make(from: days))
+        let g = try XCTUnwrap(CoachGlance.make(from: days, now: oct(11)))
         XCTAssertEqual(g.charge, 85)
         XCTAssertEqual(g.week.count, 7)
         let hrv = try XCTUnwrap(g.stats.first { $0.id == "hrv" })
@@ -92,16 +96,21 @@ final class CoachBriefTests: XCTestCase {
 
     func testGlanceNeedsABaselineBeforeItClaimsADifference() throws {
         let g = try XCTUnwrap(CoachGlance.make(from: [day("2026-10-01", recovery: 70, hrv: 55),
-                                                      day("2026-10-02", recovery: 72, hrv: 57)]))
+                                                      day("2026-10-02", recovery: 72, hrv: 57)], now: oct(2)))
         XCTAssertNil(g.stats.first { $0.id == "hrv" }?.deltaText)
     }
 
     func testGlanceCarriesTheEffortTargetForTodaysCharge() throws {
-        let g = try XCTUnwrap(CoachGlance.make(from: [day("2026-10-01", recovery: 85, strain: 40)]))
+        let g = try XCTUnwrap(CoachGlance.make(from: [day("2026-10-01", recovery: 85, strain: 40)], now: oct(1)))
         XCTAssertNotNil(g.effortTarget)
         XCTAssertEqual(g.effort, 40)
         XCTAssertEqual(g.effortMax, 100)
-        XCTAssertNil(try XCTUnwrap(CoachGlance.make(from: [day("2026-10-01", recovery: nil, strain: 40)])).effortTarget)
+        XCTAssertNil(try XCTUnwrap(CoachGlance.make(from: [day("2026-10-01", recovery: nil, strain: 40)], now: oct(1))).effortTarget)
+    }
+
+    func testAnOldNightGivesNoEffortTarget() throws {
+        let g = try XCTUnwrap(CoachGlance.make(from: [day("2026-10-01", recovery: 85, strain: 40)], now: oct(9)))
+        XCTAssertNil(g.effortTarget)
     }
 
     // MARK: Model text on screen
@@ -113,5 +122,27 @@ final class CoachBriefTests: XCTestCase {
         XCTAssertEqual("plain".coachPlain, "plain")
     }
 
+    /// Tonight is the plan's own time and need, never a model's words; without a wake time only the need.
+    func testTonightStatesThePlan() {
+        let wake = oct(12), bed = wake.addingTimeInterval(-465 * 60)
+        let known = CoachHomeView.tonightText(.init(needMin: 465, baseMin: 465, makeUpMin: 0, wake: wake,
+                                                    wakeSource: .usual, asleepBy: bed))
+        for d in [bed, wake] { XCTAssertTrue(known.contains(GlanceFormat.time(Int(d.timeIntervalSince1970))), known) }
+        XCTAssertTrue(known.contains(GlanceDuration.text(minutes: 465)))
+        let unknown = CoachHomeView.tonightText(.init(needMin: 480, baseMin: 480, makeUpMin: 0, wake: nil,
+                                                      wakeSource: nil, asleepBy: nil))
+        XCTAssertTrue(unknown.contains(GlanceDuration.text(minutes: 480)))
+    }
+
     func testNoDaysIsNoGlance() { XCTAssertNil(CoachGlance.make(from: [])) }
+
+    /// The brief's verdict uses the same bands as the page headline, so the two cannot disagree.
+    func testReadinessVerdictMatchesPageBands() {
+        XCTAssertNil(AICoachEngine.readinessVerdict(charge: nil))
+        for (charge, word, title) in [(80.0, "GREEN", "Green light today"), (63.0, "STEADY", "Steady day"),
+                                      (20.0, "RECOVERY", "Recovery day")] {
+            XCTAssertTrue(AICoachEngine.readinessVerdict(charge: charge)!.contains(word))
+            XCTAssertEqual(CoachHomeView.dayTitle(charge), title)
+        }
+    }
 }

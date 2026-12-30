@@ -32,6 +32,8 @@ public enum KnownWorkoutType: String, CaseIterable, Sendable {
     case parkour = "Parkour"
     case polo = "Polo"
     case skydiving = "Skydiving"
+    case hyrox = "Hyrox"
+    case triathlon = "Triathlon"
     case hiking = "Hiking"
     case cycling = "Cycling"
     case openWaterSwim = "Open-water swim"
@@ -270,6 +272,11 @@ public enum WorkoutTypeIconography {
             return systemOrCustom("flag.2.crossed.fill", fallbackSystem: "figure.equestrian.sports")
         case .skydiving:
             return systemOrCustom("airplane.departure", fallbackSystem: "wind")
+        // Hyrox: a race against the clock through run and station legs.
+        case .hyrox:
+            return systemOrCustom("stopwatch.fill", fallbackSystem: "stopwatch")
+        case .triathlon:
+            return systemOrCustom("medal.fill", fallbackSystem: "trophy.fill")
         case .hiking:
             return systemOrCustom("figure.hiking", .hikingStick)
         case .cycling:

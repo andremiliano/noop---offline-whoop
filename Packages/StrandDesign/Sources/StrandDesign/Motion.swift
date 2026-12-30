@@ -7,6 +7,14 @@ import SwiftUI
 
 public enum StrandMotion {
 
+    // MARK: Score reveal
+
+    /// How a score ring and its number arrive: one strong ease-out (fast start, long settle) shared by both, so
+    /// the number lands with the arc rather than trailing it. 0.6 s: a reveal is a moment, but one seen often.
+    public static let scoreReveal = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.6)
+    /// The gap between neighbouring rings when a row of them is revealed together.
+    public static let scoreRevealStagger: Double = 0.05
+
     // MARK: Spring presets
 
     /// Interactive spring — snappy, for direct manipulation (hover, press, sidebar slide).

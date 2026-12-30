@@ -155,7 +155,7 @@ private struct ActiveWorkoutIndicatorCard: View {
     }
 
     private var sportLabel: some View {
-        Text(model.sport)
+        Text(WorkoutSource.displaySport(model.sport))
             .font(StrandFont.headline)
             .foregroundStyle(StrandPalette.textPrimary)
             .lineLimit(1)
@@ -846,7 +846,7 @@ struct TodayView: View {
     /// and the sheet reads drivers + confidence out of a single sheet-local `let`.
     private func chargeBreakdown() -> (drivers: [ChargeDriver], confidence: ScoreConfidence)? {
         guard let row = chargeBreakdownRow else { return nil }
-        guard let baselines = repo.chargeBaselines else { return nil }
+        guard let baselines = repo.chargeBaselines(forDay: row.day) else { return nil }
         return ChargeBreakdownWiring.breakdown(baselines: baselines, row: row, sleepPerfPercent: restScore)
     }
 
@@ -986,11 +986,10 @@ struct TodayView: View {
         rawSource == appleHealthSource
     }
 
-    /// PURE (unit-testable), the Today chip label for a resolved source, relabelling the Apple-Health
-    /// source as "Apple Watch" (the device the audience knows) and otherwise deferring to the shared
-    /// provenance label so Whoop / on-device read identically to the footer.
+    /// PURE (unit-testable), the Today chip label for a resolved source. Health data reads "Apple Health", never
+    /// "Apple Watch": a Garmin or any other app writes there too, and the stored row does not say which.
     static func todayProvenanceChipLabel(rawSource: String, deviceId: String, appleHealthSource: String) -> String {
-        if rawSource == appleHealthSource { return "Apple Watch" }
+        if rawSource == appleHealthSource { return "Apple Health" }
         return provenanceDisplayLabel(rawSource: rawSource, deviceId: deviceId)
     }
 
@@ -1000,7 +999,7 @@ struct TodayView: View {
     static func todayScoreProviderLabel(sourceId: String, brand: String?) -> String {
         let source = sourceId.lowercased()
         switch source {
-        case Repository.appleHealthSource: return "Apple Watch"
+        case Repository.appleHealthSource: return "Apple Health"
         case Repository.healthConnectSource: return "Health Connect"
         case "oura-import", "oura-api": return "Oura"
         case "fitbit-import": return "Fitbit"
@@ -1032,7 +1031,7 @@ struct TodayView: View {
     }
 
     /// The Today chip label for a watch-sourced score: the audience knows the device, not the framework,
-    /// so a watch-derived number reads "Apple Watch" rather than the generic "Apple Health" the footer uses.
+    /// so a watch-derived number reads "Apple Health", the same as the footer.
     /// Delegates to the pure `todayProvenanceChipLabel` so the relabel logic is unit-tested.
     private func watchProvenanceLabel(_ metricKey: String) -> String {
         let raw = provenanceByMetric[metricKey] ?? Repository.appleHealthSource
@@ -1524,15 +1523,14 @@ struct TodayView: View {
                 // without tinting the rest of the dashboard. The day-cycle scene wash caps at ~0.42 opacity
                 // and fades top-down with a bottom dark scrim, no glow, so the white ring numbers + labels
                 // stay crisp and high-contrast.
+                // A workout NOOP added by itself, until the wearer has looked at it.
+                AutoWorkoutCard()
                 // The same full order/visibility registry as Liquid Today and Android. Every editor row maps
                 // to one real section here, so a change saved from the shared sheet immediately affects this
                 // reference implementation too.
                 ForEach(sectionOrder) { section in
                     todaySection(section)
                 }
-                // Opt-in "looks like a workout?" suggestion (default OFF). Renders only when the
-                // Settings toggle is on AND the detector finds a recent unsaved, un-dismissed window.
-                AutoWorkoutCard()
                 sourcesSection
             }
             #if os(iOS)
@@ -4318,13 +4316,13 @@ struct TodayView: View {
     }
 
     /// PURE: the "Synced from: …" summary string for the collapsed footer (S5). Names the sources with
-    /// data using the audience-facing words ("WHOOP", "Apple Watch" for Apple Health, "Mi Band"); "No
+    /// data using the audience-facing words ("WHOOP", "Apple Health", "Mi Band"); "No
     /// sources yet" when nothing is banked. Unit-testable so the collapsed copy can't drift. The expanded
     /// card still uses the existing per-source rows, so the Apple-Health provenance footer is unchanged.
     static func syncedFromSummary(hasWhoop: Bool, hasApple: Bool, hasXiaomi: Bool) -> String {
         var names: [String] = []
         if hasWhoop { names.append("WHOOP") }
-        if hasApple { names.append("Apple Watch") }
+        if hasApple { names.append("Apple Health") }
         if hasXiaomi { names.append("Mi Band") }
         guard !names.isEmpty else { return String(localized: "No sources yet") }
         return String(localized: "Synced from: \(names.joined(separator: ", "))")
@@ -4752,7 +4750,8 @@ struct TodayView: View {
         // preferred, else derived off the live RHR/HRV baseline), so the pinned card never lags the detail
         // page on a day with no banked stress row. nil (no usable signal) keeps the honest "Calibrating"
         // placeholder, matching StressView's empty state. Fitness age / Vitality keep their merged reads.
-        stressToday = StressModel(days: repo.days, stored: await stressStoredA)?.score
+        stressToday = StressModel(days: repo.days, stored: await stressStoredA,
+                                  todayKey: Repository.logicalDayKey(Date()))?.score
         fitnessAgeToday = (await fitnessAgeSeriesA).last?.value
         vo2maxToday = (await vo2maxSeriesA).last?.value   // #1391: latest banked VO₂max estimate
         vitalityToday = (await vitalitySeriesA).last?.value
@@ -5317,7 +5316,7 @@ struct TodayView: View {
     /// duration is banked, and to nil so the tile shows no caption line at all when neither exists.
     private func restCaption(_ d: DailyMetric?) -> String? {
         if d?.totalSleepMin != nil { return sleepValue(d) }
-        return d?.efficiency.map { String(format: String(localized: "%.0f%% eff"), locale: AppLanguage.activeLocale, $0) }
+        return d?.efficiencyPct.map { String(format: String(localized: "%.0f%% eff"), locale: AppLanguage.activeLocale, $0) }
     }
 
     /// Short "it's coming, not broken" caption for an unscored Effort/Rest tile on TODAY only. The

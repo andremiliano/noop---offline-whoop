@@ -7,8 +7,30 @@ import HealthKit
 enum HealthWorkoutType {
 
     static func activityType(forSport sport: String) -> HKWorkoutActivityType {
-        table[sport.lowercased().trimmingCharacters(in: .whitespaces)] ?? .other
+        table[key(sport)] ?? .other
     }
+
+    /// Whether the sport happens indoors. Health keeps this as a separate flag rather than a type, so a
+    /// treadmill run is Running + indoor; without the flag Strava and Bevel showed it as an outdoor run.
+    static func isIndoor(sport: String) -> Bool {
+        indoor.contains(key(sport))
+    }
+
+    /// Where a swim happened, the field Health (and Strava) use to tell a pool swim from open water.
+    static func swimmingLocation(forSport sport: String) -> HKWorkoutSwimmingLocationType? {
+        switch key(sport) {
+        case "pool swim": return .pool
+        case "open-water swim": return .openWater
+        default: return nil
+        }
+    }
+
+    private static func key(_ sport: String) -> String { sport.lowercased().trimmingCharacters(in: .whitespaces) }
+
+    private static let indoor: Set<String> = [
+        "treadmill run", "treadmill walk", "indoor cycle", "spinning", "row machine", "elliptical",
+        "stair climber", "pool swim",
+    ]
 
     private static let table: [String: HKWorkoutActivityType] = {
         var t: [String: HKWorkoutActivityType] = [:]
@@ -71,6 +93,15 @@ enum HealthWorkoutType {
         add(.fishing, "fishing")
         add(.hunting, "hunting")
         add(.curling, "curling")
+        // Catalogue sports that were landing as "Other Exercise" though Health has a real type for them.
+        // The rest (darts, gaming, motor racing, …) have none, so "Other" is the honest answer there.
+        add(.equestrianSports, "horseback riding", "polo")
+        add(.wheelchairRunPace, "wheelchair")
+        add(.walking, "nordic walking")
+        add(.dance, "ballet", "breakdancing")
+        add(.discSports, "disc golf")
+        add(.highIntensityIntervalTraining, "hyrox")
+        add(.swimBikeRun, "triathlon")
         return t
     }()
 }

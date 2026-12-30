@@ -21,15 +21,6 @@ import WhoopStore
 struct TrainingLoadCard: View {
     let days: [DailyMetric]
 
-    // yyyy-MM-dd → Date (en_US_POSIX, UTC) — same keying TrendsView uses so the x-axis matches.
-    private static let dayParser: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
     /// `internal` (not `private`): `TrainingLoadChart` (its own file) plots these.
     struct Row: Identifiable {
         let date: Date
@@ -38,10 +29,11 @@ struct TrainingLoadCard: View {
         var id: Date { date }
     }
 
-    /// One modelled point per day of the contiguous suffix the engine returned.
+    /// One modelled point per day of the contiguous suffix the engine returned. Days parse with the same
+    /// yyyy-MM-dd/UTC keying TrendsView uses (`HostedTrendData.dayDate`) so the x-axis matches.
     private func rows(from result: TrainingLoadEngine.Result) -> [Row] {
         result.points.compactMap { p in
-            guard let d = Self.dayParser.date(from: p.day) else { return nil }
+            guard let d = HostedTrendData.dayDate(p.day) else { return nil }
             return Row(date: d, ctl: p.chronicLoad, atl: p.acuteLoad)
         }
     }
@@ -74,8 +66,15 @@ struct TrainingLoadCard: View {
     /// Model straight from the training-load engine — NOT the paired `evaluateWithTrainingLoad`, which
     /// would also run the full Readiness synthesis this card never uses. `DailyMetric.strain` is the load.
     /// Shared with Glance's training-load card, so both draw the same model from the same inputs.
-    static func computeResult(days: [DailyMetric]) -> TrainingLoadEngine.Result {
-        let loads = days.map { TrainingLoadEngine.DailyLoad(day: $0.day, load: $0.strain) }
+    ///
+    /// Up to the last finished day with a load: today's Effort is still growing, and read as a whole day it
+    /// said "fresher than your training" every morning.
+    @MainActor static func computeResult(days: [DailyMetric],
+                                         today: String? = nil) -> TrainingLoadEngine.Result {
+        let today = today ?? Repository.logicalDayKey(Date())
+        let finished = days.filter { $0.day < today }
+        let last = finished.lastIndex { $0.strain != nil }
+        let loads = (last.map { finished[...$0] } ?? []).map { TrainingLoadEngine.DailyLoad(day: $0.day, load: $0.strain) }
         return TrainingLoadEngine.evaluate(days: loads)
     }
 

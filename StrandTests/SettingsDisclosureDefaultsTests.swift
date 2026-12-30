@@ -29,4 +29,21 @@ final class SettingsDisclosureDefaultsTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: SettingsDisclosureDefaults.advancedOpenKey))
         defaults.removePersistentDomain(forName: "SettingsDisclosureDefaultsTests")
     }
+
+    /// Every Settings page is reachable from the index, once.
+    func testIndexListsEveryPageOnce() {
+        let listed = SettingsPage.groups.flatMap { $0 }
+        XCTAssertEqual(listed.count, SettingsPage.allCases.count)
+        XCTAssertEqual(Set(listed), Set(SettingsPage.allCases))
+    }
+
+    /// The strap setup guide opens the page that holds each Settings control it names.
+    func testSetupGuideKeysOpenTheirPage() {
+        XCTAssertEqual(SettingsPage.holding(key: PuffinExperiment.keepRealtimeForDataKey), .scores)
+        XCTAssertEqual(SettingsPage.holding(key: PuffinExperiment.banisterEffortKey), .language)
+        XCTAssertEqual(SettingsPage.holding(key: UnitPrefs.effortScaleKey), .language)
+        XCTAssertEqual(SettingsPage.holding(key: PuffinExperiment.autoDetectWorkoutsKey), .features)
+        XCTAssertEqual(SettingsPage.holding(key: HydrationStore.enabledKey), .features)
+        XCTAssertNil(SettingsPage.holding(key: "unknown"))
+    }
 }

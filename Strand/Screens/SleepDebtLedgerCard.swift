@@ -129,6 +129,9 @@ struct SleepDebtLedgerCard: View {
             return String(localized: "You've effectively met your current sleep need across \(span).")
         }
         let mag = durationText(ledger.magnitudeMin)
+        if ledger.magnitudeMin > TonightPlan.maxMakeUpMin, ledger.isDebt {
+            return String(localized: "Add about \(durationText(TonightPlan.maxMakeUpMin)) to your base sleep target tonight, and the rest over the next few nights. Catching up works better a little at a time.")
+        }
         if ledger.isDebt {
             return String(localized: "Add about \(mag) to your base sleep target tonight. Meeting that complete sleep need clears the displayed debt; recent shortfalls carry forward at a reduced weight.")
         }

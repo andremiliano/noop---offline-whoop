@@ -432,6 +432,10 @@ struct AddDeviceWizard: View {
                     singleConnectionWarning
                 }
 
+                #if os(iOS)
+                if type == .garmin { garminHealthCard }
+                #endif
+
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(Array(prepInstructions(type).enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .top, spacing: 10) {
@@ -1445,6 +1449,41 @@ struct AddDeviceWizard: View {
     /// often the official WHOOP app still holding the band's single BLE link; saying so up front (with the
     /// concrete fix) is the honest, frustration-saving move. Amber `statusWarning` matches the existing
     /// experimental-note treatment so it reads as "heads-up", not "error".
+    #if os(iOS)
+    /// A Garmin's workouts, steps and sleep arrive through Apple Health, with nothing to pair here. Said before
+    /// the live heart rate steps, which are the optional extra.
+    private var garminHealthCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Workouts, steps and sleep come in by themselves")
+                .font(StrandFont.headline)
+                .foregroundStyle(StrandPalette.textPrimary)
+            ForEach(Array([
+                String(localized: "In Garmin Connect, find Apple Health under Settings, Connected Apps, and allow everything."),
+                String(localized: "In NOOP, open More, Apple Health and connect it, if you haven't yet."),
+                String(localized: "After a workout, open Garmin Connect once so it can sync."),
+            ].enumerated()), id: \.offset) { i, line in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "\(i + 1).circle.fill")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.accent)
+                        .accessibilityHidden(true)
+                    Text(line)
+                        .font(StrandFont.body)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text("The steps below are only for live heart rate.")
+                .font(StrandFont.footnote)
+                .foregroundStyle(StrandPalette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frostedCardSurface(cornerRadius: 14)
+    }
+    #endif
+
     private var singleConnectionWarning: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")

@@ -63,7 +63,11 @@ public enum CircadianEngine {
     public static let cbtMinBeforeWakeHours: Double = 2.5
     /// Activity acrophase (peak activity) sits roughly this many hours after CBTmin in a typical day — the
     /// offset used to convert the cosinor acrophase into an estimated temperature-minimum time.
-    public static let acrophaseAfterCbtMinHours: Double = 12.0
+    ///
+    /// 10.5, not half a day: it has to agree with `cbtMinBeforeWakeHours`. A regular 23:00-07:00 sleeper is
+    /// most active around 15:00 and has the minimum at 04:30. At 12 h the same person read as two hours early,
+    /// and so did everyone who sleeps longer than five hours.
+    public static let acrophaseAfterCbtMinHours: Double = 10.5
     /// Population-typical wake hour, used ONLY to place the chronotype reference point.
     ///
     /// `offsetVsScheduleMinutes` compares the clock to the USER'S OWN schedule, so it cannot name a
@@ -221,7 +225,7 @@ public enum CircadianEngine {
                                  note: "Your rhythm is hard to read right now - keep wearing it for a clearer picture.")
         }
 
-        // Activity-derived temp-minimum ≈ acrophase − ~12 h (activity peaks roughly half a day after CBTmin).
+        // Activity-derived temp-minimum ≈ acrophase − `acrophaseAfterCbtMinHours`.
         let derivedTempMin = wrap24(fit.acrophaseHours - acrophaseAfterCbtMinHours)
         let tempMinHour = observedTempMinHour ?? derivedTempMin
 

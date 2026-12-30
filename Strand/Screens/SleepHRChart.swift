@@ -130,11 +130,13 @@ struct SleepHRChart: View {
                 hoverLayer(buckets: buckets, nightStartTs: nightStartTs, lo: lo, hi: hi)
             }
             .accessibilityLabel(Text("Sleeping heart rate through the night"))
+            .frame(height: 124)
         } else {
+            // One line, not a 124pt blank chart.
             Text("No heart-rate detail for this night")
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textTertiary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 

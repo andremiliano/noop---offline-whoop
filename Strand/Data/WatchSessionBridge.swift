@@ -162,7 +162,9 @@ final class WatchSessionBridge: NSObject, ObservableObject {
         // "open NOOP on your iPhone" empty state instead of implying calibration is underway.
         let hasAnyDay = day != nil
         let charge = day?.recovery
-        let effort = day?.strain
+        // Today's own Effort, never the anchor day's: recovery carries over a missed night, Effort does not.
+        let effort = model.repo.today?.strain
+        let effortScale = UnitPrefs.resolveEffortScale(UserDefaults.standard.string(forKey: UnitPrefs.effortScaleKey) ?? "")
         let rest = restScore
 
         let snap = WatchScoreSnapshot(
@@ -177,7 +179,8 @@ final class WatchSessionBridge: NSObject, ObservableObject {
             asOf: Date(),
             // The day the scores are ABOUT (not when we built this), so the watch can label recency
             // honestly ("Yesterday") even when the build is fresh. nil when there's no anchor day at all.
-            scoreDay: day?.day
+            scoreDay: day?.day,
+            effortDisplay: effort.map { UnitFormatter.effortDisplay($0, scale: effortScale) }
         )
         return snap
     }
@@ -191,8 +194,9 @@ final class WatchSessionBridge: NSObject, ObservableObject {
         guard let day else { return "" }
         var parts: [String] = []
         if let mins = day.totalSleepMin, mins > 0 {
-            let h = Int(mins) / 60
-            let m = Int(mins) % 60
+            let whole = Int(mins.rounded())
+            let h = whole / 60
+            let m = whole % 60
             parts.append(String(localized: "\(h)h \(m)m"))
         }
         if let eff = day.efficiency, eff > 0 {

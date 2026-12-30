@@ -282,6 +282,21 @@ final class AppleHealthAggregatorTests: XCTestCase {
         XCTAssertEqual(n.rem, 0, accuracy: 1e-9)
     }
 
+    /// Two apps that recorded one night give that night once, from the one that staged it.
+    func testOverlappingSleepSourcesAreNotAdded() {
+        let start = Fixtures.utc(2024, 3, 13, 23, 0, 0), end = Fixtures.utc(2024, 3, 14, 7, 0, 0)
+        let mid = Fixtures.utc(2024, 3, 14, 5, 0, 0)
+        func iv(_ stage: SleepStage, _ a: Date, _ b: Date, _ source: String) -> SleepStageInterval {
+            SleepStageInterval(stage: stage, start: a, end: b, tzOffsetMin: 0, sourceName: source)
+        }
+        let m = AppleHealthAggregator.sleepDaily([
+            iv(.asleepUnspecified, start, end, "Phone app"),
+            iv(.asleepCore, start, mid, "Watch"), iv(.asleepDeep, mid, end, "Watch"),
+        ])
+        XCTAssertEqual(m["2024-03-14"]!.asleep, 480, accuracy: 1e-9)
+        XCTAssertEqual(m["2024-03-14"]!.deep, 120, accuracy: 1e-9)
+    }
+
     func testUnknownSleepStageIgnored() {
         let start = Fixtures.utc(2024, 3, 14, 1, 0, 0)
         let end = Fixtures.utc(2024, 3, 14, 2, 0, 0)

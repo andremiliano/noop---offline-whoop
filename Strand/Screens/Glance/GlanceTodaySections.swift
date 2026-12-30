@@ -112,6 +112,10 @@ struct GlanceScoreCard<Rings: View>: View {
 /// average hour. Opens the Stress tab.
 struct GlanceStressCard: View {
     let hours: [DaytimeStress.HourPoint]
+    /// The day's curve is still being scored: the card holds the height it will have, so nothing below moves.
+    var loading = false
+    /// The nightly score the Stress page opens with, shown while today's own line is still empty.
+    var nightlyScore: Double? = nil
 
     var body: some View {
         NavigationLink(value: TabRoute.stress) {
@@ -124,13 +128,20 @@ struct GlanceStressCard: View {
                     GlanceChevron()
                 }
                 let levels = hours.compactMap(\.level)
-                if levels.isEmpty {
+                if loading {
+                    Color.clear.frame(height: 131)
+                } else if levels.isEmpty {
                     // The honest blank: only waking hours score and an hour needs enough heart rate, so
                     // early morning is empty by construction rather than by failure.
-                    Text("Calibrating")
-                        .font(StrandFont.subhead)
-                        .foregroundStyle(StrandPalette.textTertiary)
-                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+                    // "Calibrating" here read as a fault beside a Stress page that had a score.
+                    VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                        if let nightlyScore { stat(String(localized: "Latest night"), nightlyScore) }
+                        Text("Today's line fills in between 06:00 and 22:00.")
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
                 } else {
                     DaytimeLoadLine(hours: hours)
                     HStack(spacing: 0) {
@@ -186,7 +197,8 @@ struct GlanceMonitorTile: View {
                     Image(systemName: icon)
                 }
                 .foregroundStyle(StrandPalette.textSecondary)
-                .lineLimit(1).minimumScaleFactor(0.8)
+                .lineLimit(2).minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
                 Text(verbatim: value ?? String(localized: "No data"))
                     .font(StrandFont.number(value == nil ? 20 : 24))
                     .foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
@@ -197,7 +209,6 @@ struct GlanceMonitorTile: View {
                     Image(systemName: status.icon)
                 }
                 .foregroundStyle(status.color)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -252,15 +263,25 @@ struct GlanceHealthMonitor: View {
     /// Today's steps as Today's own Steps tile resolves them (imported first), and that tile's metric page.
     let steps: Double?
     let stepsRoute: TabRoute
+    /// Minutes worn so far today, nil until read.
+    var wornMinutes: Int? = nil
 
     @State private var allReadings: [BodyVitalReading] = []
-    /// VO₂ max, the measured value from Apple Health when there is one, else NOOP's own estimate. Nil hides
+    /// VO₂ max: NOOP's own estimate, or Apple Health's value when there is none. Nil hides
     /// the tile: it is a slow fitness figure, not an overnight vital, so it has no "No data" state here.
     @State private var vo2: GlanceVO2?
     @EnvironmentObject private var profile: ProfileStore
     private let units = GlanceUnitPrefs()
 
     var body: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+            if !true, let wornMinutes { GlanceWearLine(minutes: wornMinutes, ofSoFar: false) }
+            grid
+            if true, let wornMinutes { GlanceWearLine(minutes: wornMinutes, ofSoFar: true) }
+        }
+    }
+
+    @ViewBuilder private var grid: some View {
         let readings = allReadings.filter(GlanceVitalInputs.showsOnGlance)
         LazyVGrid(columns: [GridItem(.flexible(), spacing: NoopMetrics.gap),
                             GridItem(.flexible(), spacing: NoopMetrics.gap)],
@@ -290,7 +311,7 @@ struct GlanceHealthMonitor: View {
                         title: vo2.title, icon: "lungs.fill", tint: StrandPalette.chargeColor,
                         points: vo2.points, format: { GlanceVO2.text($0) },
                         detailsRoute: .metric(vo2.metricKey),
-                        zones: norms?.zones ?? [], zoneNote: norms?.note))
+                        zones: norms?.zones ?? [], zoneNote: [vo2.note, norms?.note].compactMap { $0 }.joined(separator: "\n\n")))
                 } label: {
                     let trend = GlanceHistory.trend(vo2.points, through: "9999-99-99", value: nil)
                     GlanceMonitorTile(icon: "lungs.fill", label: vo2.title,
@@ -371,6 +392,153 @@ struct GlanceTimeline: View {
                     .padding(NoopMetrics.cardPadding)
                     .background(NoopPanelSurface(cornerRadius: NoopMetrics.cardRadius))
             }
+        }
+    }
+}
+
+/// A past day's totals on Glance: its steps and calories, each against the days before it. The live
+/// Health Monitor describes now, so a chosen day gets this instead.
+struct GlanceDayTotals: View {
+    @EnvironmentObject private var repo: Repository
+    let dayKey: String
+    let steps: Double?
+    let stepsRoute: TabRoute
+    let calories: Double?
+    /// True for the strap's whole-day total, false for Apple Health's active energy.
+    let caloriesAreTotal: Bool
+    var wornMinutes: Int? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+            // The line keeps its place while it loads, so the tiles under it do not drop.
+            GlanceWearLine(minutes: wornMinutes ?? 0, ofSoFar: false)
+                .opacity(wornMinutes == nil ? 0 : 1)
+                .accessibilityHidden(wornMinutes == nil)
+            grid
+        }
+    }
+
+    @ViewBuilder private var grid: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: NoopMetrics.gap),
+                            GridItem(.flexible(), spacing: NoopMetrics.gap)],
+                  spacing: NoopMetrics.gap) {
+            let stepHistory = repo.days.filter { $0.day < dayKey }.suffix(14).compactMap { $0.steps }
+                .map(Double.init).filter { $0 > 0 }
+            NavigationLink(value: stepsRoute) {
+                GlanceMonitorTile(icon: "figure.walk", label: String(localized: "Steps"),
+                                  value: steps.map { GlanceVO2.count($0) },
+                                  status: Self.typical(stepHistory, icon: "figure.walk"),
+                                  gauge: GlanceMonitorTile.gauge(value: steps, values: stepHistory,
+                                                                 range: UsualRange.band(stepHistory)),
+                                  tint: StrandPalette.chargeColor)
+            }
+            .buttonStyle(LiquidPressStyle())
+            GlanceMonitorTile(icon: "flame.fill", label: String(localized: "Calories"),
+                              value: calories.map { "\(GlanceVO2.count($0)) kcal" },
+                              status: GlanceStatus(text: caloriesAreTotal ? String(localized: "Resting and active")
+                                                   : String(localized: "Active energy"), icon: "flame.fill", tone: .muted),
+                              gauge: nil, tint: StrandPalette.metricAmber)
+        }
+    }
+
+    private static func typical(_ history: [Double], icon: String) -> GlanceStatus {
+        guard !history.isEmpty else {
+            return GlanceStatus(text: String(localized: "Building your range"), icon: "clock.fill", tone: .muted)
+        }
+        let usual = UsualRange.percentile(history.sorted(), 0.5)
+        return GlanceStatus(text: String(localized: "Typical day: \(GlanceVO2.count(usual))"), icon: icon, tone: .muted)
+    }
+}
+
+/// Wear time: minutes with a heart-rate reading, the strap's own sign it was on the wrist. A short day
+/// explains a low step count or a score that could not be made.
+struct GlanceWearLine: View {
+    let minutes: Int
+    /// Today counts against the day so far; a past day against its 24 hours.
+    let ofSoFar: Bool
+
+    var body: some View {
+        let dayMinutes = ofSoFar
+            ? max(1, Int(Date().timeIntervalSince(Calendar.current.startOfDay(for: Date())) / 60))
+            : 1_440
+        let share = Int((min(1, Double(minutes) / Double(dayMinutes)) * 100).rounded())
+        HStack(spacing: NoopMetrics.space1) {
+            Image(systemName: "applewatch.side.right")
+            Text("Wear time")
+            Text(verbatim: GlanceDuration.text(minutes: Double(minutes)))
+                .foregroundStyle(share >= 80 ? StrandPalette.textPrimary : StrandPalette.statusWarning)
+            Text(verbatim: "·")
+            Text(ofSoFar ? "\(share)% of today so far" : "\(share)% of the day")
+        }
+        .font(StrandFont.caption)
+        .foregroundStyle(StrandPalette.textSecondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .padding(.horizontal, NoopMetrics.space1)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Is data actually arriving? The link (live, connected or not), how long since the strap last sent
+/// anything, and how fresh the newest saved heart rate is. A connection alone does not prove either.
+/// Its own leaf, so the live state it watches redraws this row and not Today. Tap for Devices.
+struct GlanceLinkStatus: View {
+    @EnvironmentObject private var live: LiveState
+    @EnvironmentObject private var router: NavRouter
+    let newestSavedTs: Int?
+
+    var body: some View {
+        Button { router.openDevices() } label: {
+            // Five-second cadence: enough for "seconds ago" without redrawing on every frame.
+            TimelineView(.periodic(from: .now, by: 5)) { context in
+                let now = Int(context.date.timeIntervalSince1970)
+                HStack(spacing: NoopMetrics.space2) {
+                    Circle().fill(dotColor).frame(width: 8, height: 8)
+                    Text(verbatim: line(now: now))
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                }
+                .padding(.horizontal, NoopMetrics.space3)
+                .padding(.vertical, NoopMetrics.space2)
+                .background(Capsule().fill(StrandPalette.surfaceInset.opacity(0.6)))
+            }
+        }
+        .buttonStyle(LiquidPressStyle())
+        .accessibilityHint(Text("Opens Devices"))
+    }
+
+    private var isLive: Bool { live.connected && live.heartRate != nil }
+
+    private var dotColor: Color {
+        isLive ? StrandPalette.statusPositive : live.connected ? StrandPalette.statusWarning : StrandPalette.textTertiary
+    }
+
+    private func line(now: Int) -> String {
+        var parts = [isLive ? String(localized: "Live") : live.connected ? String(localized: "Connected")
+                                                                           : String(localized: "Not connected")]
+        if live.connected, let frame = live.lastFrameAtUnix {
+            parts.append(String(localized: "strap \(Self.ago(now - frame))"))
+        }
+        if let saved = newestSavedTs { parts.append(String(localized: "saved \(Self.ago(now - saved))")) }
+        if let synced = live.lastSyncedAt { parts.append(String(localized: "synced \(Self.ago(now - Int(synced)))")) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "now", "40 s ago", "12 min ago", "3 h ago", "2 d ago".
+    static func ago(_ seconds: Int) -> String {
+        let s = max(0, seconds)
+        switch s {
+        case ..<5: return String(localized: "now")
+        case ..<60: return String(localized: "\(s) s ago")
+        case ..<3_600: return String(localized: "\(s / 60) min ago")
+        case ..<86_400: return String(localized: "\(s / 3_600) h ago")
+        default: return String(localized: "\(s / 86_400) d ago")
         }
     }
 }

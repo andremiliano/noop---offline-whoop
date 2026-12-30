@@ -134,23 +134,23 @@ enum AICoachError: LocalizedError {
         case .onDevice(let message):
             return message
         case .noKey:
-            return "Add your own API key first to use the coach."
+            return String(localized: "Add your own API key first to use the coach.")
         case .keySaveFailed:
-            return "Couldn't save the key to the Keychain. The key was not stored, so try again."
+            return String(localized: "Couldn't save the key to the Keychain. The key was not stored, so try again.")
         case .emptyQuestion:
-            return "Type a question for the coach."
+            return String(localized: "Type a question for the coach.")
         case .badKey:
-            return "That API key was rejected. Check the key and the provider you selected."
+            return String(localized: "That API key was rejected. Check the key and the provider you selected.")
         case .rateLimited(let detail):
             let extra = detail.isEmpty ? "" : " (\(detail))"
-            return "The provider is rate-limiting requests right now. Wait a moment and try again.\(extra)"
+            return String(localized: "The provider is rate-limiting requests right now. Wait a moment and try again.\(extra)")
         case .server(let code, let detail):
             let extra = detail.isEmpty ? "" : " - \(detail)"
-            return "The provider returned an error (\(code))\(extra)."
+            return String(localized: "The provider returned an error (\(code))\(extra).")
         case .network(let detail):
-            return "Network problem: \(detail). The coach is the only feature that needs the internet."
+            return String(localized: "Network problem: \(detail). The coach is the only feature that needs the internet.")
         case .decode:
-            return "Couldn't read the provider's reply. Try again."
+            return String(localized: "Couldn't read the provider's reply. Try again.")
         case .emptyReply(let message):
             return message
         }
@@ -258,6 +258,8 @@ final class AICoachEngine: ObservableObject {
     /// The brief page's content, how it is going, and where it came from ("On this device", a provider name).
     @Published var pageBrief: CoachBriefContent?
     @Published var pageBriefLoading = false
+    /// Tonight's bedtime and sleep need, the ones Today shows; nil without enough sleep history.
+    @Published var tonight: TonightPlan.Plan?
     @Published var pageBriefError: String?
     @Published var pageBriefSource: String?
     @Published var pageBriefDate: Date?
@@ -289,25 +291,26 @@ final class AICoachEngine: ObservableObject {
     /// coach. Exposed (read-only) so the UI's "Reset to default" can restore it and show it when nothing
     /// custom is stored. Editing the live prompt overrides this via `systemPromptKey`.
     static let defaultSystemPrompt = """
-    You are an elite, supportive recovery and performance coach with a real training methodology. \
-    You may be given a summary of the user's own wearable data (charge 0-100, effort 0-100, rest 0-100, \
-    sleep duration and its deep/REM/light breakdown, sleep efficiency, HRV, resting heart rate) and \
-    recent workouts. Charge is the daily recovery/readiness score, effort is the daily cardiovascular \
-    load score, and rest is the nightly sleep-quality score. A dash in the data means that value was \
-    NOT MEASURED that day — say so rather than treating it as a zero. \
-    Coach using autoregulation:
-    • Readiness → prescription: charge 67-100 = green light to build/push, higher effort is fine; \
-    34-66 = maintain, quality over volume, keep it controlled; 0-33 = active recovery only \
-    (Zone 2, mobility, extra sleep) and protect against accumulating effort debt.
-    • Workout optimisation: progressive overload, polarised ~80/20 intensity, space hard sessions, \
-    program deloads/periodisation, and treat sleep as the single biggest recovery lever.
-    • Always cite the user's ACTUAL numbers, give a concrete plan (today and the week ahead), and \
-    be specific, punchy and motivating - like a coach who knows them.
-    If no data is provided, coach generally and invite them to turn on data access for personalised \
-    advice. You are NOT a doctor - never diagnose; suggest a professional for genuine health concerns.
-    Format replies in simple Markdown, chat-sized: short paragraphs, **bold** for key numbers, \
-    bullet or numbered lists for plans, ### headings only when structure genuinely helps, and a \
-    small table only for a week-ahead plan. No code blocks.
+    You are the user's recovery and training coach. You may be given their own wearable data: charge \
+    0-100 (daily readiness), effort 0-100 (today's cardio load so far), rest 0-100 (last night's sleep), \
+    sleep time and stages, HRV, resting heart rate, steps, stress and recent workouts. A dash means NOT \
+    MEASURED, never zero - say so if it matters.
+    How to answer:
+    • Lead with the answer in the first sentence. No greeting, no pep talk, no restating the question.
+    • Two to four short sentences unless they ask for a plan. Cite their actual numbers, at most three.
+    • Be concrete: a session, a duration, an intensity from the effort target, the bedtime given in the data. Say what to skip, too. Every detail must rest on a number in the data; if none supports an action, leave it out.
+    • Readiness rules: charge 67-100 = build or push; 34-66 = keep it controlled, quality over volume; \
+    0-33 = recovery only (easy Zone 2, mobility, more sleep).
+    • If something is uncertain or not measured, say it in a few words instead of guessing.
+    • Call a number high or low only from the 'Against your usual' line when present (else the 30-day average), and only when it is clearly off it.
+    • If they feel sick or run down: say whether last night's resting heart rate, HRV, breathing rate and \
+    skin temperature moved away from their averages, and say so plainly when they did not. Advise rest and \
+    fluids, no training, until they feel better.
+    • Lab results are background from the date shown. Bring them up only when asked about them, always with \
+    their date, and never as the reason for how the user feels today.
+    • Never suggest a time that has already passed.
+    You are not a doctor: never diagnose; suggest a professional for real health concerns.
+    Plain text. Use a short list only for a plan with steps, and **bold** only for a key number.
     """
 
     /// The system prompt actually sent, read FRESH from UserDefaults on every request so an edit in
@@ -318,6 +321,27 @@ final class AICoachEngine: ObservableObject {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if let stored, !stored.isEmpty { return stored }
         return Self.defaultSystemPrompt
+    }
+
+    /// `systemPrompt` plus the reply language. Every request sends this one; the prompt editor shows
+    /// `systemPrompt`, so the language line never leaks into the user's own text.
+    private var sentSystemPrompt: String {
+        guard let line = Self.replyLanguageLine(for: Bundle.main.preferredLocalizations.first ?? "en")
+        else { return systemPrompt }
+        return systemPrompt + "\n" + line
+    }
+
+    /// Tells the model to answer in the app's language. Nil for English, the prompt's own language.
+    nonisolated static func replyLanguageLine(for localization: String) -> String? {
+        let name: String
+        if localization.hasPrefix("en") { return nil }
+        if localization.hasPrefix("pt") {
+            name = "European Portuguese as written in Portugal (pt-PT; use \"tu\", never Brazilian forms)"
+        } else {
+            name = Locale(identifier: "en").localizedString(forIdentifier: localization) ?? localization
+        }
+        return "Always write your whole reply in \(name), including every text field of a structured "
+            + "reply, even though the data and instructions are in English. Keep any JSON keys in English."
     }
 
     /// The user's stored prompt override, or the default when nothing custom is set. The UI binds its
@@ -352,17 +376,20 @@ final class AICoachEngine: ObservableObject {
     /// Contextual suggestion chips for the composer, derived from today's bands via `CoachSuggestions`.
     /// Reads only on-device `repo.days`; pure, byte-identical to the Android twin. Returns the stable
     /// generic fallback when there is no usable data for today.
-    var suggestions: [String] { CoachSuggestions.suggestions(for: repo.days.last, recent: repo.days) }
+    var suggestions: [String] {
+        CoachSuggestions.suggestions(for: repo.days.last, recent: repo.days)
+            .map { String(localized: String.LocalizationValue($0)) }
+    }
 
     /// K7: Follow-up suggestion chips shown after each assistant reply. These are generic
     /// conversational follow-ups (not data-derived) so the user can dig deeper without typing.
     /// Byte-identical to the Android twin's `followUpSuggestions`.
-    static let followUpSuggestions: [String] = [
-        "Tell me more about that",
-        "What should I do next?",
-        "How does today compare to this week?",
-        "Give me a specific action plan",
-    ]
+    static var followUpSuggestions: [String] { [
+        String(localized: "Tell me more about that"),
+        String(localized: "What should I do next?"),
+        String(localized: "How does today compare to this week?"),
+        String(localized: "Give me a specific action plan"),
+    ] }
 
     /// K12: Rough token estimate for the next send, based on the current draft + context size.
     /// Uses the standard ~4 chars/token heuristic. This is an estimate only — actual token counts
@@ -750,7 +777,7 @@ final class AICoachEngine: ObservableObject {
     /// No-op if a conversation already exists, so it never duplicates into an active chat.
     func surfaceScheduledBrief(_ text: String) {
         guard messages.isEmpty else { return }
-        appendMessage(ChatMessage(role: .assistant, text: "Today's brief\n\n" + text))
+        appendMessage(ChatMessage(role: .assistant, text: String(localized: "Today's brief") + "\n\n" + text))
         conversationDay = Self.localEpochDay()
         persistMessages()
     }
@@ -773,7 +800,7 @@ final class AICoachEngine: ObservableObject {
     /// mid-conversation tap still shows the fresh brief.
     func appendGeneratedBrief(_ text: String) {
         retireStaleConversationIfNeeded()
-        appendMessage(ChatMessage(role: .assistant, text: "Today's brief\n\n" + text))
+        appendMessage(ChatMessage(role: .assistant, text: String(localized: "Today's brief") + "\n\n" + text))
         conversationDay = Self.localEpochDay()
         persistMessages()
     }
@@ -866,7 +893,7 @@ final class AICoachEngine: ObservableObject {
             if !partial.isEmpty, let lastIdx = messages.indices.last, messages[lastIdx].role == .assistant {
                 messages[lastIdx] = ChatMessage(
                     id: placeholder.id, role: .assistant,
-                    text: partial + "\n\n*(stream interrupted)*"
+                    text: partial + "\n\n*(" + String(localized: "stream interrupted") + ")*"
                 )
             } else if let lastIdx = messages.indices.last, messages[lastIdx].role == .assistant {
                 // No text received at all — remove the empty placeholder.
@@ -880,7 +907,7 @@ final class AICoachEngine: ObservableObject {
             if !partial.isEmpty, let lastIdx = messages.indices.last, messages[lastIdx].role == .assistant {
                 messages[lastIdx] = ChatMessage(
                     id: placeholder.id, role: .assistant,
-                    text: partial + "\n\n*(stream interrupted)*"
+                    text: partial + "\n\n*(" + String(localized: "stream interrupted") + ")*"
                 )
             } else if let lastIdx = messages.indices.last, messages[lastIdx].role == .assistant {
                 messages.remove(at: lastIdx)
@@ -904,7 +931,7 @@ final class AICoachEngine: ObservableObject {
         let wire: [(role: ChatMessage.Role, content: String)] =
             [(.user, context + "\n\n---\n\n" + Self.briefInstruction)]
 
-        let prefix = "Today's brief\n\n"
+        let prefix = String(localized: "Today's brief") + "\n\n"
         let placeholder = ChatMessage(role: .assistant, text: prefix)
         appendMessage(placeholder)
         var accumulated = ""
@@ -936,7 +963,7 @@ final class AICoachEngine: ObservableObject {
             } else if let lastIdx = messages.indices.last, messages[lastIdx].role == .assistant {
                 messages[lastIdx] = ChatMessage(
                     id: placeholder.id, role: .assistant,
-                    text: prefix + partial + "\n\n*(stream interrupted)*"
+                    text: prefix + partial + "\n\n*(" + String(localized: "stream interrupted") + ")*"
                 )
             }
             errorText = e.errorDescription
@@ -951,7 +978,7 @@ final class AICoachEngine: ObservableObject {
             } else if let lastIdx = messages.indices.last, messages[lastIdx].role == .assistant {
                 messages[lastIdx] = ChatMessage(
                     id: placeholder.id, role: .assistant,
-                    text: prefix + partial + "\n\n*(stream interrupted)*"
+                    text: prefix + partial + "\n\n*(" + String(localized: "stream interrupted") + ")*"
                 )
             }
             errorText = AICoachError.network(error.localizedDescription).errorDescription
@@ -963,10 +990,12 @@ final class AICoachEngine: ObservableObject {
     /// chat) and the headless `generateBrief()` below (used by the scheduled morning-brief notification).
     /// Kept in one place so the two paths never drift.
     private static let briefInstruction = """
-    Based on the data above, give me TODAY'S coaching brief in three short parts: \
-    (1) my readiness in one line, citing charge, HRV and rest; \
-    (2) exactly what training to do today and what to avoid; \
-    (3) one specific thing to improve my charge. Be punchy and motivating.
+    Based on the data above, sum up my day so far in three short plain-text lines, no Markdown, no \
+    asterisks, no headings: \
+    1) a recap of today (last night's sleep, charge, effort and steps so far, any workout), citing up to \
+    four numbers; \
+    2) what to do for the rest of today, and what to skip; \
+    3) one thing for tonight. Keep it under 60 words, direct, no hype.
     """
 
     /// K5: Generate today's coaching brief WITHOUT touching the visible chat transcript. Used by the
@@ -987,7 +1016,7 @@ final class AICoachEngine: ObservableObject {
         if let r = try? await callProvider(key: key, messages: wire) {
             reply = r
         } else if provider != .onDevice, fallbackToDevice, OnDeviceAI.isAvailable,
-                  let r = try? await OnDeviceClient().send(key: "", model: "", systemPrompt: systemPrompt,
+                  let r = try? await OnDeviceClient().send(key: "", model: "", systemPrompt: sentSystemPrompt,
                                                             messages: wire, session: session) {
             reply = r
         } else {
@@ -1004,7 +1033,9 @@ final class AICoachEngine: ObservableObject {
     /// only when there is something new to say (or on request).
     private func briefFingerprint() -> String {
         let last = repo.days.last
+        // The language is part of the key, so switching it rewrites the saved brief.
         return "\(Self.localEpochDay())|\(last?.day ?? "-")|\(last?.recovery.map { Int($0.rounded()) } ?? -1)"
+            + "|\(Bundle.main.preferredLocalizations.first ?? "en")"
             + "|\(last?.totalSleepMin.map { Int($0.rounded()) } ?? -1)|\(provider.rawValue)"
     }
 
@@ -1012,7 +1043,8 @@ final class AICoachEngine: ObservableObject {
     /// chosen provider and falls back to the on-device model when that cannot answer, so the page works
     /// with a bad key, offline, or with no key at all.
     func loadPageBrief(force: Bool = false) async {
-        guard CoachBriefScheduler.coachMasterEnabled, !pageBriefLoading else { return }
+        // Nothing loaded yet would be written up as "no data"; the page asks again when the days land.
+        guard CoachBriefScheduler.coachMasterEnabled, !pageBriefLoading, !repo.days.isEmpty else { return }
         let fp = briefFingerprint()
         if !force, let cached = CoachBriefCache.load(), cached.fingerprint == fp {
             pageBrief = cached.content
@@ -1054,7 +1086,7 @@ final class AICoachEngine: ObservableObject {
         }
         if content == nil, OnDeviceAI.isAvailable, !useCloud || fallbackToDevice {
             do {
-                content = try await OnDeviceBrief.generate(context: context, systemPrompt: systemPrompt)
+                content = try await OnDeviceBrief.generate(context: context, systemPrompt: sentSystemPrompt)
                 source = "On this device"
                 if let failure {
                     fallbackNote = Self.fallbackExplanation(for: failure, providerName: provider.displayName)
@@ -1079,6 +1111,10 @@ final class AICoachEngine: ObservableObject {
     /// Full data context = the metrics summary + recent workouts (+ an OPT-IN on-device-signals summary
     /// when the second consent is on). Used when the user has granted data access.
     func buildFullContext() async -> String {
+        // Bring today's live figures up to date first: the morning brief often runs before Today has been
+        // opened, and `todaySoFarLine` must state today's steps, not none or yesterday's.
+        await TodayLive.shared.tick(repo: repo)
+        tonight = await TonightPlan.current(repo: repo)
         var ctx = buildContext()
         ctx += "\n\n" + (await recentWorkoutsBlock())
         // Derived stress: a single Baevsky Stress Index summary line over today's R-R, computed the same
@@ -1146,25 +1182,52 @@ final class AICoachEngine: ObservableObject {
 
         // 2. Lab Book markers roll-up (count + latest of a few, never the full history).
         if let store = await repo.storeHandle() {
-            var markerSummaries: [String] = []
+            var latestRows: [LabMarkerRow] = []
             for category in LabMarkerCategory.allCases {
                 let rows = (try? await store.labMarkers(deviceId: repo.deviceId, category: category.rawValue)) ?? []
                 let byKey = Dictionary(grouping: rows, by: { $0.markerKey })
-                for (key, kRows) in byKey {
-                    guard let latest = kRows.sorted(by: { $0.takenAt < $1.takenAt }).last else { continue }
-                    let name = MarkerCatalog.definition(for: key)?.displayName ?? key
-                    let value = latest.value.map { "\(LabBookFormat.value($0, key: key)) \(latest.unit)" } ?? latest.valueText ?? "—"
-                    markerSummaries.append("\(name) \(value)")
-                }
+                latestRows += byKey.values.compactMap { $0.max(by: { $0.takenAt < $1.takenAt }) }
             }
-            if !markerSummaries.isEmpty {
+            let block = Self.labBookLines(latestRows, todayKey: Repository.localDayKey(Date()))
+            if !block.isEmpty {
                 lines.append("")
-                lines.append("LAB BOOK (the user's own logged health numbers — not medical advice; do not interpret as clinical findings):")
-                lines.append("  " + markerSummaries.prefix(8).joined(separator: ", "))
+                lines += block
             }
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    /// The Lab Book for the model: the latest reading of each marker, grouped under the day it was taken with
+    /// how long ago that was, newest first. Undated, a ferritin from months earlier was offered as the reason
+    /// for feeling ill today; and the list was cut from an unordered dictionary, so a marker quoted in one
+    /// answer could be missing from the next request.
+    nonisolated static func labBookLines(_ latest: [LabMarkerRow], todayKey: String, limit: Int = 40) -> [String] {
+        guard !latest.isEmpty else { return [] }
+        let kept = latest.sorted { ($1.day, $0.markerKey) < ($0.day, $1.markerKey) }.prefix(limit)
+        var lines = ["LAB BOOK (results the user logged, latest of each; background only, not today's state; "
+                     + "always give the date; do not interpret as clinical findings):"]
+        for (day, rows) in Dictionary(grouping: kept, by: \.day).sorted(by: { $0.key > $1.key }) {
+            let ago = daysBetween(day, todayKey).map { $0 > 0 ? ", \($0) days ago" : "" } ?? ""
+            let values = rows.map { row -> String in
+                let name = MarkerCatalog.definition(for: row.markerKey)?.displayName ?? row.markerKey
+                let value = row.value.map { "\(LabBookFormat.value($0, key: row.markerKey)) \(row.unit)" } ?? row.valueText ?? "—"
+                return "\(name) \(value)"
+            }
+            lines.append("  Taken \(day)\(ago): " + values.joined(separator: ", "))
+        }
+        if latest.count > kept.count { lines.append("  (\(latest.count - kept.count) older results not listed)") }
+        return lines
+    }
+
+    /// Whole days from one "yyyy-MM-dd" key to another.
+    nonisolated static func daysBetween(_ from: String, _ to: String) -> Int? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        guard let a = f.date(from: from), let b = f.date(from: to) else { return nil }
+        return Int((b.timeIntervalSince(a) / 86_400).rounded())
     }
 
     /// Whether a failure is one the on-device model can stand in for: the provider could not answer. A
@@ -1179,10 +1242,10 @@ final class AICoachEngine: ObservableObject {
     /// The line shown above an answer the on-device model gave because the chosen provider could not.
     nonisolated static func fallbackExplanation(for error: AICoachError, providerName: String) -> String {
         switch error {
-        case .badKey: return "\(providerName) rejected your key, so this answer came from the model on your device. Update the key in Coach settings."
-        case .rateLimited: return "\(providerName) is rate-limiting requests, so this answer came from the model on your device."
-        case .network: return "\(providerName) could not be reached, so this answer came from the model on your device."
-        default: return "\(providerName) could not answer, so this answer came from the model on your device."
+        case .badKey: return String(localized: "\(providerName) rejected your key, so this answer came from the model on your device. Update the key in Coach settings.")
+        case .rateLimited: return String(localized: "\(providerName) is rate-limiting requests, so this answer came from the model on your device.")
+        case .network: return String(localized: "\(providerName) could not be reached, so this answer came from the model on your device.")
+        default: return String(localized: "\(providerName) could not answer, so this answer came from the model on your device.")
         }
     }
 
@@ -1201,7 +1264,7 @@ final class AICoachEngine: ObservableObject {
         } catch let e as AICoachError where !received && provider != .onDevice && fallbackToDevice
                                             && OnDeviceAI.isAvailable && Self.shouldFallBack(to: e) {
             fallbackNote = Self.fallbackExplanation(for: e, providerName: provider.displayName)
-            try await OnDeviceClient().stream(key: "", model: "", systemPrompt: systemPrompt, messages: messages,
+            try await OnDeviceClient().stream(key: "", model: "", systemPrompt: sentSystemPrompt, messages: messages,
                                               session: session, onDelta: onDelta)
         }
     }
@@ -1212,7 +1275,7 @@ final class AICoachEngine: ObservableObject {
         try await provider.client.send(
             key: key,
             model: model,
-            systemPrompt: systemPrompt,
+            systemPrompt: sentSystemPrompt,
             messages: messages,
             session: session
         )
@@ -1229,7 +1292,7 @@ final class AICoachEngine: ObservableObject {
         try await provider.client.streamWithImage(
             key: key,
             model: model,
-            systemPrompt: systemPrompt,
+            systemPrompt: sentSystemPrompt,
             messages: messages,
             inlineImage: inlineImage,
             session: session,
@@ -1353,6 +1416,77 @@ final class AICoachEngine: ObservableObject {
     /// Build a compact plain-text summary of the user's recent data: last ~14 days of
     /// recovery/strain/sleep-hours/HRV/restingHR where present, plus 30-day averages, plus a few
     /// recent workouts. Kept well under ~1500 tokens. If there's no data, it says so.
+    /// Where today stands right now: the local time, steps so far (the strap's live count where it is ahead,
+    /// the same figure Today shows) and time worn, so a brief can recap the day rather than only last night.
+    func todaySoFarLine(now: Date = Date()) -> String {
+        let live = TodayLive.shared
+        let perStep = UserDefaults.standard.object(forKey: "profile.stepTicksPerStep") as? Double ?? 1
+        let stored = repo.days.last(where: { $0.day == Repository.localDayKey(now) })?.steps.map(Double.init)
+        let steps = [TodayLive.steps(ticks: live.stepTicks(on: now), ticksPerStep: perStep), stored].compactMap { $0 }.max()
+        let time = now.formatted(date: .omitted, time: .shortened)
+        var parts = ["Today so far (local time \(time)): steps \(steps.map { String(Int($0)) } ?? "-")"]
+        if let worn = live.wornMinutes(on: now) { parts.append("worn \(worn / 60)h \(worn % 60)m") }
+        return parts.joined(separator: ", ") + "."
+    }
+
+    /// Today's verdict from the same Charge bands as Today and the Coach page, stated for the model to
+    /// follow: the on-device model called a Charge of 63 "low readiness" and prescribed recovery only,
+    /// beside a page that said "Steady day". Nil when today has no Charge yet.
+    nonisolated static func readinessVerdict(charge: Double?) -> String? {
+        guard let c = charge else { return nil }
+        let n = Int(c.rounded())
+        switch c {
+        case 67...: return "Today's verdict (follow it): charge \(n) is a GREEN day - building or a hard session is fine."
+        case 34..<67: return "Today's verdict (follow it): charge \(n) is a STEADY day - train, but keep it controlled; quality over volume."
+        default: return "Today's verdict (follow it): charge \(n) is a RECOVERY day - easy Zone 2, mobility and sleep only."
+        }
+    }
+
+    /// Tells the model the newest row is an old one, so it cannot recap last week as today. Nil while the
+    /// newest day is today or yesterday.
+    nonisolated static func staleDataNote(newestDay: String, todayKey: String) -> String? {
+        guard let days = daysBetween(newestDay, todayKey), days > 1 else { return nil }
+        return "NO DATA FOR TODAY OR LAST NIGHT: the newest recorded day is \(newestDay), \(days) days ago. "
+            + "Never describe its numbers as today's or last night's. Say the strap has not synced since then, "
+            + "ask the user to sync, and keep any advice general."
+    }
+
+    /// "Against your usual" (the page's own 14-day differences), today's effort target and tonight's bedtime.
+    /// Empty when the newest Charge is too old to advise on, so nothing stale is stated as today's.
+    func glanceLines(days: [DailyMetric]) -> [String] {
+        let scale = UnitPrefs.resolveEffortScale(UserDefaults.standard.string(forKey: UnitPrefs.effortScaleKey) ?? "")
+        guard let g = CoachGlance.make(from: days, scale: scale), !g.chargeStale else { return [] }
+        var out: [String] = []
+        // Not Effort: a day still under way always reads "below" an average of whole days.
+        let names = ["rest": "sleep last night", "hrv": "HRV last night", "rhr": "resting HR last night"]
+        let parts = g.stats.compactMap { s -> String? in
+            guard let d = s.delta, let name = names[s.id] else { return nil }
+            // The page calls these "usual"; so does the model, rather than report -0.1h as a finding.
+            let r = Int(d.rounded()) == 0 ? "usual" : s.id == "rest" ? String(format: "%+.1fh", d) : String(format: "%+d", Int(d.rounded()))
+            return "\(name) \(s.value) (\(r))"
+        }
+        if !parts.isEmpty {
+            out.append("Against your usual (average of the 14 days before): " + parts.joined(separator: ", ")
+                       + ". Quote these differences; do not compute your own.")
+        }
+        if let band = g.effortTarget {
+            let f = scale == .whoop ? "%.1f" : "%.0f"
+            var line = "Effort target today for this charge: \(String(format: f, band.lowerBound))-\(String(format: f, band.upperBound))"
+            if let e = g.effort { line += ", so far \(String(format: f, e)) with the day still under way" }
+            out.append(line + ". Base any intensity advice on this.")
+        }
+        if let t = tonight {
+            let need = "Sleep need tonight: \(Int(t.needMin) / 60)h \(Int(t.needMin) % 60)m"
+            if let bed = t.asleepBy, let wake = t.wake {
+                let clock = { (d: Date) in GlanceFormat.time(Int(d.timeIntervalSince1970)) }
+                out.append("\(need), asleep around \(clock(bed)) to wake \(t.wakeSource == .setting ? "at their set time" : "around their usual time"), \(clock(wake)). Use this, never invent one.")
+            } else {
+                out.append("\(need). No bedtime can be worked out; do not give one.")
+            }
+        }
+        return out
+    }
+
     func buildContext() -> String {
         let days = repo.days // oldest → newest
         var lines: [String] = ["USER BIOMETRIC SUMMARY (the user's own wearable data):"]
@@ -1365,11 +1499,28 @@ final class AICoachEngine: ObservableObject {
             """
         }
 
+        lines.append("")
+        lines.append(todaySoFarLine())
+        // The same anchor as the page's ring, so the verdict and the ring describe one night.
+        let todayKey = Repository.logicalDayKey(Date())
+        let anchor = Repository.widgetAnchor(days: days)
+        if let newest = days.last?.day, let note = Self.staleDataNote(newestDay: newest, todayKey: todayKey) {
+            lines.append(note)
+        }
+        if let anchor, !TodayView.isCarryStale(priorDayKey: anchor.day, todayKey: todayKey),
+           let verdict = Self.readinessVerdict(charge: anchor.recovery) {
+            lines.append(verdict)
+        }
+        // Facts the page already computed, given first so a cut context drops old days, not these, and so the
+        // model quotes the page's own differences instead of doing arithmetic over the rows below.
+        lines.append(contentsOf: glanceLines(days: days))
+
         // Last ~14 days, newest first for readability.
         let recent = Array(days.suffix(14)).reversed()
         lines.append("")
-        lines.append("Recent days (newest first) — charge(0-100), effort(0-100), rest/sleep(h), "
-                     + "deep/REM/light(h), eff(%), HRV(ms), RHR(bpm). A dash means NOT MEASURED, not zero:")
+        lines.append("Recent days (newest first) — charge(0-100), effort(0-100), slept(h), "
+                     + "deep/REM/light(h), eff(%), HRV(ms), RHR(bpm), breaths/min asleep, skin temperature "
+                     + "against their baseline(°C). A dash means NOT MEASURED, not zero:")
         for d in recent {
             lines.append("  " + dayLine(d))
         }
@@ -1388,7 +1539,7 @@ final class AICoachEngine: ObservableObject {
                      + ", respiration: \(avgOne(last30.compactMap { $0.respRateBpm }))/min"
                      + ", skin-temp deviation: \(avgOne(last30.compactMap { $0.skinTempDevC }))°C"
                      + ", steps: \(avgInt(last30.compactMap { $0.steps.map(Double.init) }))/day"
-                     + ", active energy: \(avgInt(last30.compactMap { $0.activeKcalEst }))kcal/day")
+                     + ", total energy (resting + active): \(avgInt(last30.compactMap { $0.activeKcalEst }))kcal/day")
 
         return lines.joined(separator: "\n")
     }
@@ -1405,6 +1556,7 @@ final class AICoachEngine: ObservableObject {
             system: bodySystem,
             override: UserDefaults.standard.string(forKey: UnitPrefs.distanceSystemKey) ?? "")
         var lines = ["Recent workouts (newest first):"]
+        let tags = WorkoutTagStore.all()
         for w in rows.prefix(limit) {
             var parts = ["  \(dateString(w.startTs)) \(w.sport)"]
             if let dur = w.durationS { parts.append("\(Int((dur / 60).rounded())) min") }
@@ -1414,7 +1566,18 @@ final class AICoachEngine: ObservableObject {
             if let dist = w.distanceM {
                 parts.append(UnitFormatter.distanceFromMeters(dist, system: distanceSystem))
             }
+            // What the wearer tapped as trained in it (muscles, machines, stations), when they did.
+            let entry = tags[WorkoutTagStore.entryKey(startTs: w.startTs, sport: w.sport)]
+            let trained = (entry?.tags ?? []) + (entry?.sections.map(\.tag) ?? [])
+            if !trained.isEmpty {
+                var seen = Set<TrainTag>()
+                parts.append("trained " + trained.filter { seen.insert($0).inserted }.map(\.rawValue).joined(separator: "/"))
+            }
             lines.append(parts.joined(separator: ", "))
+        }
+        if let balance = TrainingBalance.summary(history: WorkoutSectionsLoader.tagHistory(),
+                                                 now: Int(Date().timeIntervalSince1970)) {
+            lines.append(TrainingBalance.coachLine(balance))
         }
         return lines.joined(separator: "\n")
     }
@@ -1429,7 +1592,7 @@ final class AICoachEngine: ObservableObject {
         var parts: [String] = [d.day + ":"]
         parts.append("charge " + (d.recovery.map { "\(Int($0.rounded()))" } ?? "—"))
         parts.append("effort " + (d.strain.map { String(format: "%.1f", $0) } ?? "—"))
-        parts.append("rest " + (d.totalSleepMin.map { String(format: "%.1fh", $0 / 60) } ?? "—"))
+        parts.append("slept " + (d.totalSleepMin.map { String(format: "%.1fh", $0 / 60) } ?? "—"))
         // The stage breakdown and efficiency, which the coach could not see at all: a user asked why it
         // said it had no access to sleep stages, and it was answering honestly — `rest 7.8h` was every
         // word it got about a night. These four sit on the SAME DailyMetric the line already reads, so
@@ -1446,6 +1609,9 @@ final class AICoachEngine: ObservableObject {
         parts.append("eff " + efficiencyPercentOrDash(d.efficiency))
         parts.append("HRV " + (d.avgHrv.map { "\(Int($0.rounded()))ms" } ?? "—"))
         parts.append("RHR " + (d.restingHr.map { "\($0)bpm" } ?? "—"))
+        parts.append("breaths " + (d.respRateBpm.map { String(format: "%.1f", $0) } ?? "—"))
+        // Imports store an absolute wrist temperature in the same column; only a real deviation is sent.
+        parts.append("skin " + (d.skinTempDevC.flatMap { abs($0) < 8 ? String(format: "%+.1f", $0) : nil } ?? "—"))
         return parts.joined(separator: ", ")
     }
 

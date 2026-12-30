@@ -106,4 +106,15 @@ final class ManualWorkoutRescoreTests: XCTestCase {
         // And it's idempotent: re-running over the now-good value is a no-op.
         XCTAssertFalse(ManualWorkoutRescore.improves(s, over: s.kcal))
     }
+
+    /// Only a recorded session is re-read, and only when the strap's own record clearly holds more of it.
+    func testPartlyCapturedSessionQualifiesAndTypedOneDoesNot() {
+        XCTAssertTrue(ManualWorkoutRescore.isRecorded(maxHr: 181, kcal: 320.4))
+        XCTAssertFalse(ManualWorkoutRescore.isRecorded(maxHr: nil, kcal: 320.4))
+        XCTAssertFalse(ManualWorkoutRescore.isRecorded(maxHr: 181, kcal: 320))
+        let full = ManualWorkoutRescore.Scored(avgHr: 150, maxHr: 185, strain: 63, kcal: 1577)
+        XCTAssertTrue(ManualWorkoutRescore.wasHalfCaptured(full, storedKcal: 320.4))
+        XCTAssertFalse(ManualWorkoutRescore.wasHalfCaptured(full, storedKcal: 1500.4))
+        XCTAssertFalse(ManualWorkoutRescore.wasHalfCaptured(full, storedKcal: 1577))
+    }
 }

@@ -486,7 +486,7 @@ class HomeLocalizationTest(unittest.TestCase):
     def test_apple_liquid_runtime_copy_and_pt_terms_are_localized(self) -> None:
         source = (ROOT / "Strand/Liquid/LiquidTodayView.swift").read_text(encoding="utf-8")
         self.assertIn(
-            'private var stressText: String { stress.map { String(Int($0.rounded())) } ?? String(localized: "Calibrating") }',
+            'private var stressText: String { stress.map { String(format: "%.1f", locale: AppLanguage.activeLocale, $0) } ?? String(localized: "Calibrating") }',
             source,
         )
         self.assertIn('return "\\(base) · \\(String(localized: \"Charging\"))"', source)
@@ -540,8 +540,8 @@ class HomeLocalizationTest(unittest.TestCase):
     def test_apple_pt_home_terms_are_context_correct(self) -> None:
         strings = audit.load_catalog(ROOT / "Strand/Resources/Localizable.xcstrings")["strings"]
         expected = {
-            "Strap battery": "Bateria da pulseira",
-            "Needs the strap": "Requer a pulseira",
+            "Strap battery": "Bateria da bracelete",
+            "Needs the strap": "Requer a bracelete",
             "Run down": "Esgotado",
             "Rest HR": "FC repouso",
             "Resting HR": "FC em repouso",

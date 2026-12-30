@@ -26,10 +26,14 @@ struct StrandApp: App {
         let router = NavRouter()
         _router = StateObject(wrappedValue: router)
         NotificationPresenter.shared.onCoachBriefTapped = { [weak router] in router?.openCoach() }
-        NotificationPresenter.shared.onAutoWorkoutTapped = { [weak router] in router?.openWorkoutSuggestion() }
+        let model = AppModel()
+        _model = StateObject(wrappedValue: model)
+        NotificationPresenter.shared.onAutoWorkoutAnswer = { [weak router, weak model] answer in
+            if answer == .open { router?.openWorkoutSuggestion() } else { await model?.answerAutoWorkout(answer) }
+        }
     }
 
-    @StateObject private var model = AppModel()
+    @StateObject private var model: AppModel
     /// Shared cross-screen navigation hook (e.g. Live → Devices). The macOS shell (`RootView`)
     /// observes it and drives the sidebar selection.
     @StateObject private var router: NavRouter

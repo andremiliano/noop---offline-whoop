@@ -48,7 +48,7 @@ struct WatchGlanceView: View {
                 ScoreRing(label: String(localized: "Charge"), value: snap.charge,
                           calibrating: snap.chargeCalibrating || stale,
                           color: StrandPalette.chargeColor)
-                ScoreRing(label: String(localized: "Effort"), value: snap.effort,
+                ScoreRing(label: String(localized: "Effort"), value: snap.effort, text: snap.effortDisplay,
                           calibrating: snap.effortCalibrating || stale,
                           color: StrandPalette.effortColor)
                 ScoreRing(label: String(localized: "Rest"), value: snap.rest,
@@ -150,6 +150,8 @@ struct WatchGlanceView: View {
 private struct ScoreRing: View {
     let label: String
     let value: Double?
+    /// The number as the phone words it, when it differs from the 0 to 100 fill (Effort on the 0 to 21 scale).
+    var text: String? = nil
     let calibrating: Bool
     let color: Color
 
@@ -172,7 +174,7 @@ private struct ScoreRing: View {
             // A real, earned score: the clean filled arc with its SF-Rounded number in the centre.
             GlowRing(fraction: value / 100,
                      value: value,
-                     format: { "\(Int($0.rounded()))" },
+                     format: { text ?? "\(Int($0.rounded()))" },
                      color: color,
                      diameter: diameter,
                      lineWidth: lineWidth)

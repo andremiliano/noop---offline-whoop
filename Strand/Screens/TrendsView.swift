@@ -74,15 +74,8 @@ struct TrendsView: View {
     @AppStorage(UnitPrefs.trendChartStyleKey) private var trendChartStyleRaw = TrendChartStyle.line.rawValue
     private var effortScale: EffortScale { UnitPrefs.resolveEffortScale(effortScaleRaw) }
 
-    // yyyy-MM-dd → Date (en_US_POSIX, UTC), per task spec.
-    private static let dayParser: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-    private func date(_ day: String) -> Date? { Self.dayParser.date(from: day) }
+    // yyyy-MM-dd → Date (en_US_POSIX, UTC), per task spec. Shared fast parse (see `HostedTrendData.dayDate`).
+    private func date(_ day: String) -> Date? { HostedTrendData.dayDate(day) }
 
     // MARK: Window selection (relative to the LATEST day, with auto-expand)
 
@@ -353,7 +346,12 @@ struct TrendsView: View {
         // read `repo.days` directly (and like the Android LaunchedEffect(days) twin).
         .task(id: repo.days.count) {
             let s = await repo.exploreSeries(key: "sleep_performance", source: "my-whoop")
-            sleepPerfByDay = Dictionary(s.map { ($0.day, $0.value) }, uniquingKeysWith: { _, last in last })
+            let next = Dictionary(s.map { ($0.day, $0.value) }, uniquingKeysWith: { _, last in last })
+            // PERF: `.task` re-runs every time the tab reappears. An unchanged series must not bump the
+            // revision, which would invalidate `resolvedCache` and re-resolve all five windows (plus a
+            // whole-screen re-render) on every visit for byte-identical data.
+            guard next != sleepPerfByDay else { return }
+            sleepPerfByDay = next
             sleepPerfRevision += 1
         }
     }

@@ -383,7 +383,11 @@ public struct Hypnogram: View {
                     .frame(maxHeight: .infinity, alignment: .center)
             }
         }
-        .frame(width: 44, height: height)
+        .frame(height: height)
+        // Sized to the longest stage name (ru "Бодрствование", es "Despierto") so no locale clips;
+        // 44pt stays the floor so short English labels keep the original plot width.
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 44, alignment: .trailing)
     }
 
     private var stagesTopToBottom: [SleepStage] {

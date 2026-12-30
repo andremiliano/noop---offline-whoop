@@ -170,6 +170,28 @@ public enum SedentaryDetector {
     /// Break a sedentary bout when the inter-record time gap exceeds this (seconds). Also the freshness
     /// tolerance the live path uses to decide a bout is still "current".
     public static let maxGapS: Int = 20 * 60
+
+    /// How far behind the newest gravity sample a bout may end and still count as "still seated". A bout
+    /// that is still running ends AT the newest sample; two minutes covers sample jitter and nothing more.
+    public static let stillSeatedS: Int = 120
+
+    /// Steps within `walkWindowS` that count as walking for `lastWalkTs`.
+    public static let walkMinSteps: Int = 30
+    public static let walkWindowS: Int = 60
+
+    /// The latest instant at which the step counter rose by at least `walkMinSteps` within the
+    /// preceding `walkWindowS`, or nil. Wrist motion misses walking with the arm steady (hands in pockets,
+    /// carrying something, pushing a trolley); the strap's own step counter does not.
+    public static func lastWalkTs(_ steps: [StepSample]) -> Int? {
+        let rows = steps.sorted { $0.ts < $1.ts }
+        var lo = 0
+        var last: Int?
+        for i in rows.indices {
+            while rows[i].ts - rows[lo].ts > walkWindowS { lo += 1 }
+            if rows[i].counter - rows[lo].counter >= walkMinSteps { last = rows[i].ts }
+        }
+        return last
+    }
     /// Default minimum sedentary-bout length (minutes) — InactivityPrefs threshold default.
     public static let defaultThresholdMinutes: Int = 45
     /// The detector's own floor when a caller doesn't pass a user threshold (ActivityDetector default).
@@ -265,7 +287,12 @@ public enum SedentaryDetector {
     ///   2. Only act when this offload advanced the newest gravity ts (replayed / no-new-rows → no-op);
     ///      when it did advance, persist the new `lastProcessedGravityTs`.
     ///   3. Pick the most-recent qualifying bout (≥ `thresholdMinutes`).
-    ///   4. The bout must be CURRENT — its end within `maxGapS` of the newest sample (still seated).
+    ///   4. The bout must be CURRENT — its end within `stillSeatedS` of the newest sample. A bout that ended
+    ///      earlier was ended by movement, so the wearer is no longer seated (the old `maxGapS` tolerance let
+    ///      a stretch nudge up to 20 minutes after they got up, hundreds of steps later).
+    ///   4b. `notSedentarySince` (the last walking minute from the step counter, or the end of the last
+    ///      sleep) clips the bout's start: lying still asleep, or walking with the wrist steady, is not
+    ///      sitting. A clipped bout shorter than `thresholdMinutes` does not nudge.
     ///   5. Pass the global + active/quiet/worn gate (`mayBuzz`) on the bout's local end time.
     ///   6. Re-nudge a continuing bout on the user's cadence; alert a distinct new bout (one that starts
     ///      after the last buzzed bout's end, separated by movement) on its own crossing.
@@ -274,7 +301,8 @@ public enum SedentaryDetector {
                                 config: SedentaryConfig,
                                 worn: Bool,
                                 nowSec: Int,
-                                tzOffsetSec: Int) -> SedentaryDecision {
+                                tzOffsetSec: Int,
+                                notSedentarySince: Int? = nil) -> SedentaryDecision {
         func noBuzz(_ next: SedentaryState, _ bout: InactivityPeriod? = nil) -> SedentaryDecision {
             SedentaryDecision(shouldBuzz: false, buzzLoops: config.buzzLoops, bout: bout, nextState: next)
         }
@@ -295,7 +323,10 @@ public enum SedentaryDetector {
         guard let bout = bouts.max(by: { $0.end < $1.end }) else { return noBuzz(next) }
 
         // The bout must be current — its end near the newest sample (the user is still seated).
-        if newest - bout.end > maxGapS { return noBuzz(next, bout) }
+        if newest - bout.end > stillSeatedS { return noBuzz(next, bout) }
+        if let since = notSedentarySince, bout.end - max(bout.start, since) < config.thresholdMinutes * 60 {
+            return noBuzz(next, bout)
+        }
         if !mayBuzz(config, worn: worn, boutEndEpochSec: bout.end, tzOffsetSec: tzOffsetSec) { return noBuzz(next, bout) }
 
         let reNudgeS = config.reNudgeMinutes * 60

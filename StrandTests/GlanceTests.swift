@@ -97,6 +97,24 @@ final class GlanceTests: XCTestCase {
         XCTAssertEqual(b.upperBound * UnitFormatter.effortScaleFactor, 18, accuracy: 1e-9)
     }
 
+    /// With enough history the band is a slice of the wearer's own Effort, from days before the one judged.
+    func testTargetBandIsPersonalOnceThereIsHistory() throws {
+        func days(_ n: Int) -> [DailyMetric] {
+            (0..<n).map { scored(String(format: "2026-10-%02d", $0 + 1), charge: 50, strain: 40 + Double($0)) }
+        }
+        let own = days(21) // 40...60
+        func band(_ c: Double) throws -> ClosedRange<Double> {
+            try XCTUnwrap(EffortTarget.band(charge: c, scale: .hundred, day: "2026-10-22", days: own))
+        }
+        for (c, lo, hi) in [(80.0, 52.0, 58.0), (50, 46, 52), (20, 4 / UnitFormatter.effortScaleFactor, 46)] {
+            XCTAssertEqual(try band(c).lowerBound, lo, accuracy: 1e-9)
+            XCTAssertEqual(try band(c).upperBound, hi, accuracy: 1e-9)
+        }
+        XCTAssertNil(EffortTarget.band(charge: nil, scale: .hundred, day: "2026-10-22", days: own))
+        // The judged day and later ones never count, so 13 earlier days fall back to the fixed band.
+        XCTAssertEqual(EffortTarget.band(charge: 80, scale: .whoop, day: "2026-10-14", days: own), 14...18)
+    }
+
     func testStanding() {
         XCTAssertEqual(EffortTarget.standing(effort: 6, band: 10...14), .below(toGo: 4))
         XCTAssertEqual(EffortTarget.standing(effort: 10, band: 10...14), .within)
@@ -309,6 +327,23 @@ extension GlanceTests {
         XCTAssertNil(TonightPlan.plan(ledger: nil, wakeMinutes: { _ in 420 }, now: now))
     }
 
+    /// One night is asked to repay at most an hour, however large the debt.
+    func testTonightCapsTheMakeUp() throws {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        for debt in [61.0, 84, 200] {
+            let plan = try XCTUnwrap(TonightPlan.plan(ledger: ledger(balance: -debt, need: 510), wakeMinutes: nil, now: now))
+            XCTAssertEqual(plan.makeUpMin, 60)
+            XCTAssertEqual(plan.needMin, 570)
+        }
+    }
+
+    /// The tile, the Health card and the metric page all state whole numbers.
+    func testVo2MaxPrintsWholeNumbers() {
+        XCTAssertEqual(GlanceVO2.text(60.7), GlanceVO2.text(60.9))
+        XCTAssertEqual(MetricCatalog.all.first { $0.key == "vo2max_est" }?.decimals, 0)
+        XCTAssertTrue(GlanceVO2.dayText("2026-06-15").contains("2026"))
+    }
+
     /// The next wake is today's while it is still ahead, else tomorrow's, per weekday; asleep-by is that
     /// wake minus the need.
     func testAsleepByCountsBackFromTheNextWake() throws {
@@ -364,6 +399,12 @@ extension GlanceTests {
         let none = try XCTUnwrap(TonightPlan.plan(ledger: ledger, wakeMinutes: nil, usualWake: nil, now: now, calendar: cal))
         XCTAssertNil(none.wakeSource)
         XCTAssertNil(none.asleepBy)
+        // An estimate reads as one: 571 min and a 06:52 habit give 9 h 30 min, 06:50 and 21:20.
+        let rough = try XCTUnwrap(TonightPlan.plan(ledger: SleepDebtLedger(balanceMin: 0, nights: [], needMin: 571),
+                                                   wakeMinutes: nil, usualWake: 412, now: now, calendar: cal))
+        XCTAssertEqual(rough.needMin, 570)
+        XCTAssertEqual(rough.wake, cal.date(from: DateComponents(year: 2026, month: 9, day: 26, hour: 6, minute: 50)))
+        XCTAssertEqual(rough.asleepBy, cal.date(from: DateComponents(year: 2026, month: 9, day: 25, hour: 21, minute: 20)))
     }
 }
 
@@ -440,49 +481,192 @@ final class HealthWorkoutTypeTests: XCTestCase {
 }
 
 final class AutoWorkoutNotifierTests: XCTestCase {
-    private typealias P = AutoWorkoutNotifier.Policy
-    private let now = 100_000
+    func testAnOldWorkoutIsAddedQuietly() {
+        XCTAssertTrue(AutoWorkoutNotifier.isNews(end: 100_000, now: 100_000 + 11 * 3600))
+        XCTAssertFalse(AutoWorkoutNotifier.isNews(end: 100_000, now: 100_000 + 13 * 3600))
+    }
+    func testWhatEachButtonMeans() {
+        typealias N = AutoWorkoutNotifier
+        XCTAssertEqual(N.answer(action: N.removeAction, start: 7), .remove(start: 7))
+        XCTAssertEqual(N.answer(action: N.typeActionPrefix + "Row machine", start: 7), .type(start: 7, sport: "Row machine"))
+        XCTAssertEqual(N.answer(action: "com.apple.UNNotificationDefaultActionIdentifier", start: 7), .open)
+        XCTAssertEqual(N.answer(action: N.removeAction, start: nil), .open, "nothing is removed without knowing which")
+    }
+}
 
-    func testAnnouncesAStretchOnceItHasSettled() {
-        XCTAssertTrue(P.shouldNotify(enabled: true, startSec: now - 4000, endSec: now - 2000, lastNotified: nil, now: now))
+final class AutoWorkoutPlanTests: XCTestCase {
+    private typealias P = AutoWorkoutPlan
+    private let now = 100_000
+    private func span(_ s: Int, _ e: Int) -> P.DetectedSpan { .init(start: s, end: e, avgBpm: 140) }
+    private func entry(_ s: Int, _ e: Int, reviewed: Bool = false, removed: Bool = false) -> AutoWorkoutEntry {
+        .init(start: s, end: e, sport: "Running", alternatives: [], addedAt: e, reviewed: reviewed, removed: removed)
     }
-    func testNotWhileItMayStillBeGoing() {
-        XCTAssertFalse(P.shouldNotify(enabled: true, startSec: now - 4000, endSec: now - 120, lastNotified: nil, now: now))
+    private func plan(_ found: [P.DetectedSpan], rows: [(start: Int, end: Int, sport: String, manual: Bool)] = [],
+                      _ entries: [AutoWorkoutEntry] = []) -> P.Changes {
+        P.plan(found: found, rows: rows, entries: entries, now: now)
     }
-    func testNotWhenOffOrStale() {
-        XCTAssertFalse(P.shouldNotify(enabled: false, startSec: now - 4000, endSec: now - 2000, lastNotified: nil, now: now))
-        XCTAssertFalse(P.shouldNotify(enabled: true, startSec: now - 90_000, endSec: now - 80_000, lastNotified: nil, now: now))
+
+    func testAddsEveryNewWorkoutOnceItHasSettled() {
+        XCTAssertEqual(plan([span(50_000, 53_000), span(90_000, 93_000)]).add.count, 2)
+        XCTAssertTrue(plan([span(96_000, now - 120)]).add.isEmpty, "it may still be going")
     }
-    func testTheSameSessionWithShiftedEdgesIsNotAnnouncedTwice() {
-        let last = (start: now - 4000, end: now - 2000)
-        XCTAssertFalse(P.shouldNotify(enabled: true, startSec: now - 4100, endSec: now - 1900, lastNotified: last, now: now))
-        XCTAssertTrue(P.shouldNotify(enabled: true, startSec: now - 1500, endSec: now - 900, lastNotified: last, now: now))
+    func testNeverTheSameOneTwiceWhenItsEdgesMove() {
+        let row = (start: 90_000, end: 93_000, sport: "Running", manual: true)
+        XCTAssertEqual(plan([span(89_900, 93_100)], rows: [row], [entry(90_000, 93_000)]), .init())
+        XCTAssertEqual(plan([span(89_900, 93_100)], rows: [], [entry(90_000, 93_000, removed: true)]), .init(), "removed stays removed")
+        XCTAssertEqual(plan([span(89_900, 93_100)], rows: [], [entry(90_000, 93_000)]), .init(), "deleted from the list stays deleted")
+        XCTAssertEqual(plan([span(89_900, 93_100)], rows: [row]), .init(), "one the wearer logged is theirs")
+    }
+    func testOneThatCarriedOnGrowsUntilTheWearerHasAnswered() {
+        let row = (start: 90_000, end: 93_000, sport: "Running", manual: true)
+        XCTAssertEqual(plan([span(90_000, 94_000)], rows: [row], [entry(90_000, 93_000)]).extend, [span(90_000, 94_000)])
+        XCTAssertEqual(plan([span(90_000, 94_000)], rows: [row], [entry(90_000, 93_000, reviewed: true)]), .init())
+    }
+    func testGivesWayToAnotherRecordingOfTheSameWorkout() {
+        let mine = (start: 90_000, end: 93_000, sport: "Running", manual: true)
+        let watch = (start: 89_700, end: 93_100, sport: "HIIT", manual: false)
+        XCTAssertEqual(plan([], rows: [mine, watch], [entry(90_000, 93_000)]).retire, [90_000])
+        XCTAssertEqual(plan([], rows: [watch], [entry(90_000, 93_000)]).retire, [90_000], "also when the list already hides ours")
+        XCTAssertEqual(plan([], rows: [mine, watch], [entry(90_000, 93_000, reviewed: true)]), .init(), "not one the wearer kept")
+        XCTAssertEqual(plan([], rows: [mine, (start: 92_900, end: 95_000, sport: "Walking", manual: false)], [entry(90_000, 93_000)]), .init())
+    }
+}
+
+final class WorkoutTypeGuessTests: XCTestCase {
+    private typealias G = WorkoutTypeGuess
+    private let run = G.Features(still: 0.05, walk: 0.1, run: 0.85, coverage: 1, motion: 0.9, above: 105)
+    private let lift = G.Features(still: 0.8, walk: 0.2, run: 0, coverage: 1, motion: 0.12, above: 50)
+    private let row = G.Features(still: 0.3, walk: 0.7, run: 0, coverage: 1, motion: 0.4, above: 85)
+    private let day = 86_400
+    private func history(_ sets: [(String, G.Features)]) -> [G.Past] {
+        (0..<4).flatMap { i in sets.map { G.Past(sport: $0.0, start: i * day, features: $0.1) } }
+    }
+
+    func testNamesItAfterTheWearersOwnLikeSessions() {
+        let past = history([("Running", run), ("Weightlifting", lift), ("Row machine", row)])
+        let names = ["Row machine", "Weightlifting", "Running"]
+        for (f, name) in [(run, "Running"), (lift, "Weightlifting"), (row, "Row machine")] {
+            XCTAssertEqual(G.ranked(f, start: 10 * day, history: past, names: names).first, name)
+        }
+    }
+    func testOffersFourDifferentChoices() {
+        for f in [run, lift, row] {
+            for past in [[], history([("Running", run), ("Strength Training", lift)])] {
+                let r = G.ranked(f, start: 10 * day, history: past, names: ["Strength Training", "Strength", "Running"])
+                XCTAssertEqual(r.count, 4)
+                XCTAssertEqual(Set(r.map(G.family)).count, 4)
+            }
+        }
+    }
+    func testANewWearerStillGetsRunsAndLifting() {
+        XCTAssertEqual(G.ranked(run, start: day, history: [], names: []).first, "Running")
+        XCTAssertEqual(G.ranked(lift, start: day, history: [], names: []).first, "Strength")
+        XCTAssertEqual(G.ranked(row, start: day, history: [], names: []).first, G.unknown)
+    }
+    func testAStrapWithoutMovementReadingsDoesNotGuess() {
+        var f = run; f.coverage = 0
+        XCTAssertEqual(G.ranked(f, start: 10 * day, history: history([("Running", run)]), names: ["Running"]), ["Workout", "Running", "Strength", "HIIT"])
+    }
+    func testNothingLikeItIsNotForcedIntoAName() {
+        let odd = G.Features(still: 0, walk: 0.7, run: 0, coverage: 1, motion: 3, above: 20)
+        XCTAssertEqual(G.ranked(odd, start: 10 * day, history: history([("Weightlifting", lift), ("Row machine", row)]), names: []).first, G.unknown)
     }
 }
 
 final class AutoWorkoutGateTests: XCTestCase {
-    private func w(avg: Int, peak: Int) -> DetectedWorkout {
-        DetectedWorkout(startSec: 0, endSec: 1320, avgBpm: avg, peakBpm: peak, durationMin: 22)
+    private let rest = 50
+    /// One reading per second: each part is (minutes, bpm).
+    private func hr(_ parts: [(min: Int, bpm: Int)], from start: Int = 0) -> [(ts: Int, bpm: Int)] {
+        parts.flatMap { Array(repeating: $0.bpm, count: $0.min * 60) }.enumerated().map { (start + $0.offset, $0.element) }
     }
-    func testABriskWalkIsNotAWorkout() {
-        // The notification that prompted this: 22 min, average 93, resting 50.
-        XCTAssertFalse(AutoWorkoutGate.passes(w(avg: 93, peak: 118), restingBpm: 50))
-    }
-    func testAStrengthSessionAndARunPass() {
-        XCTAssertTrue(AutoWorkoutGate.passes(w(avg: 110, peak: 150), restingBpm: 50))
-        XCTAssertTrue(AutoWorkoutGate.passes(w(avg: 150, peak: 172), restingBpm: 50))
-    }
-    /// A stretch the wearer was notified about stays on the card for them to answer, whatever the bar says now.
-    func testANotifiedStretchIsKeptEvenIfItWouldNotPassNow() {
-        let walk = w(avg: 93, peak: 118)
-        XCTAssertFalse(AutoWorkoutGate.keeps(walk, restingBpm: 50, notified: nil))
-        XCTAssertTrue(AutoWorkoutGate.keeps(walk, restingBpm: 50, notified: (start: 600, end: 1500)))
-        XCTAssertFalse(AutoWorkoutGate.keeps(walk, restingBpm: 50, notified: (start: 5000, end: 6000)))
+    private func offered(_ hr: [(ts: Int, bpm: Int)], restingBpm: Int? = 50) -> [DetectedWorkout] {
+        AutoWorkoutDetector.detect(hr: hr, restingBpm: restingBpm)
+            .flatMap { AutoWorkoutGate.workouts(in: $0, hr: hr, restingBpm: restingBpm) }
     }
 
-    func testBothHalvesMatterAndAnUnknownRestingUsesTheDetectorsDefault() {
-        XCTAssertFalse(AutoWorkoutGate.passes(w(avg: 110, peak: 115), restingBpm: 50))   // peak too low
-        XCTAssertFalse(AutoWorkoutGate.passes(w(avg: 105, peak: 150), restingBpm: nil))  // rest 60: needs 110
-        XCTAssertTrue(AutoWorkoutGate.passes(w(avg: 112, peak: 150), restingBpm: nil))
+    /// The reason for the cut: 16 minutes of walking there and 50 of cooling down used to be part of the workout.
+    func testTheWalkThereAndTheCoolDownAreCutOff() throws {
+        for (level, length) in [(140, 40), (155, 30), (130, 60)] {
+            let found = offered(hr([(16, 84), (length, level), (50, 85), (30, 60)]))
+            XCTAssertEqual(found.count, 1)
+            let w = try XCTUnwrap(found.first)
+            XCTAssertEqual(Double(w.startSec) / 60, 16, accuracy: 4, "start at \(level)")
+            XCTAssertEqual(Double(w.endSec) / 60, Double(16 + length), accuracy: 4, "end at \(level)")
+        }
+    }
+
+    func testABriskWalkIsNotAWorkout() {
+        XCTAssertTrue(offered(hr([(5, 60), (45, 93), (2, 118), (5, 60)])).isEmpty)
+    }
+
+    func testAShortRestStaysInsideOneWorkoutAndALongOneSplitsTwo() {
+        XCTAssertEqual(offered(hr([(25, 145), (7, 85), (25, 145)])).count, 1)
+        XCTAssertEqual(offered(hr([(25, 145), (9, 85), (25, 145)])).count, 2)
+    }
+
+    func testAShortEffortCountsOnlyWhenItIsHard() {
+        XCTAssertEqual(offered(hr([(3, 60), (15, 160), (3, 60)])).count, 1)
+        XCTAssertTrue(offered(hr([(3, 60), (6, 115), (1, 135), (6, 115), (3, 60)])).isEmpty)
+    }
+
+    /// Lifting averages too little for a bar on the average alone, but lasts and swings with every set.
+    func testALongLiftingSessionCountsAndTheSameAverageHeldFlatDoesNot() {
+        let sets = Array(repeating: [(min: 1, bpm: 118), (min: 2, bpm: 86)], count: 20).flatMap { $0 }
+        XCTAssertEqual(offered(hr([(5, 60)] + sets + [(5, 60)])).count, 1)
+        XCTAssertTrue(offered(hr([(5, 60), (60, 97), (5, 60)])).isEmpty)
+    }
+
+    /// The false alarms this removes: a busy afternoon with the heart rate still up from the morning's workout.
+    func testAStretchAfterAWorkoutNeedsMoreUnlessItIsARun() {
+        func afterglow(_ minutes: Int, _ bpm: Int, hoursSince: Double, running: Bool = false) -> Bool {
+            let w = DetectedWorkout(startSec: 100_000, endSec: 100_000 + minutes * 60, avgBpm: bpm, peakBpm: bpm, durationMin: minutes)
+            return AutoWorkoutGate.isAfterglow(w, hr: hr([(minutes, bpm)], from: 100_000), restingBpm: rest,
+                                               earlierEnds: [100_000 - Int(hoursSince * 3600)], running: running)
+        }
+        for (minutes, bpm) in [(88, 104), (107, 97), (17, 145)] {
+            XCTAssertTrue(afterglow(minutes, bpm, hoursSince: 2), "\(minutes) min at \(bpm)")
+            XCTAssertFalse(afterglow(minutes, bpm, hoursSince: 9), "too long ago to be the reason")
+            XCTAssertFalse(afterglow(minutes, bpm, hoursSince: 2, running: true), "a run is a run")
+            XCTAssertFalse(afterglow(minutes, bpm, hoursSince: -1), "a later workout explains nothing")
+        }
+        XCTAssertFalse(afterglow(50, 155, hoursSince: 2), "a hard second session still counts")
+    }
+
+    func testAppleHealthWaitsForAnAnswerOrAnHour() {
+        var e = AutoWorkoutEntry(start: 0, end: 3000, sport: "HIIT", alternatives: [], addedAt: 10_000)
+        XCTAssertTrue(e.waitsForHealth(now: 10_600))
+        XCTAssertFalse(e.waitsForHealth(now: 13_600))
+        e.reviewed = true
+        XCTAssertFalse(e.waitsForHealth(now: 10_600))
+    }
+
+    func testAnUnknownRestingUsesTheDetectorsDefault() {
+        XCTAssertEqual(offered(hr([(40, 142)]), restingBpm: nil).count, 1)   // rest 60: peak needs 140
+        XCTAssertTrue(offered(hr([(40, 138)]), restingBpm: nil).isEmpty)
+    }
+
+    func testGapsInTheReadingsDoNotCrash() {
+        let holes = hr([(40, 145)]).filter { ($0.ts / 60) % 3 != 1 }
+        XCTAssertEqual(offered(holes).count, 1)
+        XCTAssertTrue(AutoWorkoutGate.workouts(
+            in: DetectedWorkout(startSec: 0, endSec: 1320, avgBpm: 140, peakBpm: 150, durationMin: 22),
+            hr: [], restingBpm: rest).isEmpty)
+    }
+
+    func testADismissedStretchStaysDismissedWhenItsEdgesMove() {
+        let w = DetectedWorkout(startSec: 1_000, endSec: 3_000, avgBpm: 140, peakBpm: 150, durationMin: 33)
+        XCTAssertEqual(Repository.undismissedCandidates([w], autoDismissedTokens: ["200:6000"], detectedDismissedTokens: []), [])
+        XCTAssertEqual(Repository.undismissedCandidates([w], autoDismissedTokens: ["3000:6000"], detectedDismissedTokens: []), [w])
+    }
+}
+
+@MainActor
+final class ScoreRevealMemoryTests: XCTestCase {
+    func testAScoreSweepsOnlyWhenItIsNew() {
+        let key = "test.\(UUID().uuidString)"
+        XCTAssertTrue(ScoreRevealMemory.isNew(0.32, key: key), "the first showing sweeps")
+        XCTAssertFalse(ScoreRevealMemory.isNew(0.32, key: key), "coming back to the same score does not")
+        XCTAssertTrue(ScoreRevealMemory.isNew(0.40, key: key), "a changed score sweeps again")
+        XCTAssertTrue(ScoreRevealMemory.isNew(0.40, key: nil), "an unnamed ring keeps sweeping every time")
     }
 }

@@ -126,9 +126,12 @@ struct GlanceVitalInputs {
     /// Load the per-night maps and resolve the readings once, for a view to keep in `@State` rather than
     /// re-resolving on every render.
     @MainActor
-    static func loadReadings(_ repo: Repository, units: GlanceUnitPrefs) async -> [BodyVitalReading] {
-        await load(repo).readings(repo, temperatureUnit: units.temperatureUnit,
-                                  skinTempPreferred: units.skinTempPreferred)
+    static func loadReadings(_ repo: Repository, units: GlanceUnitPrefs,
+                             through day: String? = nil, on date: Date = Date()) async -> [BodyVitalReading] {
+        // A past day reads its own vitals, not the latest ones.
+        let past = day.flatMap { $0 < Repository.logicalDayKey(Date()) ? $0 : nil }
+        return await load(repo).readings(repo, temperatureUnit: units.temperatureUnit,
+                                         skinTempPreferred: units.skinTempPreferred, through: past, on: date)
     }
 
     /// Refreshes when the data or a unit preference changes.
@@ -139,8 +142,12 @@ struct GlanceVitalInputs {
 
     @MainActor
     func readings(_ repo: Repository, temperatureUnit: TemperatureUnit,
-                  skinTempPreferred: SkinTempDisplay.Kind) -> [BodyVitalReading] {
-        BodyVitalSigns.readings(sourceRows: repo.vitalMetricRows, temperatureUnit: temperatureUnit,
+                  skinTempPreferred: SkinTempDisplay.Kind,
+                  through past: String? = nil, on date: Date = Date()) -> [BodyVitalReading] {
+        let rows = repo.vitalMetricRows
+        let noon = Calendar.current.startOfDay(for: date).addingTimeInterval(12 * 3_600)
+        return BodyVitalSigns.readings(sourceRows: past.map { p in rows.filter { $0.metric.day <= p } } ?? rows,
+                                temperatureUnit: temperatureUnit, now: past == nil ? Date() : noon,
                                 spo2CandidateByDay: spo2CandidateByDay,
                                 hrvOverCountByDay: hrvOverCountByDay,
                                 skinTempPreferred: skinTempPreferred)
@@ -242,6 +249,9 @@ struct GlanceVitalPage: View {
                         .foregroundStyle(StrandPalette.textPrimary)
                         .lineLimit(1).minimumScaleFactor(0.5)
                     GlanceStatusLine(status: .vital(reading))
+                    if let caveat = reading.caveat {
+                        Text(verbatim: caveat).font(StrandFont.caption).foregroundStyle(StrandPalette.statusWarning)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, NoopMetrics.space6)
@@ -352,7 +362,7 @@ struct GlanceChargePage: View {
             }
         }
         .task(id: GlanceVitalInputs.reloadKey(repo, units: units)) {
-            readings = await GlanceVitalInputs.loadReadings(repo, units: units)
+            readings = await GlanceVitalInputs.loadReadings(repo, units: units, through: dayKey, on: date)
         }
     }
 
@@ -362,7 +372,7 @@ struct GlanceChargePage: View {
         // The baselines the ring's own number used, resolved once per refresh (`repo.chargeBaselines`, #2525),
         // so a row can never describe a term the ring did not use.
         let result = breakdownRow.flatMap { row in
-            repo.chargeBaselines.flatMap {
+            repo.chargeBaselines(forDay: row.day).flatMap {
                 ChargeBreakdownWiring.breakdown(baselines: $0, row: row, sleepPerfPercent: restScore)
             }
         }
@@ -415,10 +425,13 @@ struct GlanceEffortPage: View {
                 GlanceStatTile(icon: "figure.walk", label: String(localized: "Steps"), value: stepsText)
             }
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                Text("Today's Effort target").strandOverline()
+                Text("Effort target").strandOverline()
                 EffortTargetBar(axisMax: EffortTarget.axisMax(scale), band: band, effort: effort, decimals: decimals)
-                EffortTargetStatusText(standing: EffortTarget.standing(effort: effort, band: band),
-                                       hasBand: band != nil, decimals: decimals)
+                // The status lines speak about today.
+                if dayKey == Repository.logicalDayKey(Date()) {
+                    EffortTargetStatusText(standing: EffortTarget.standing(effort: effort, band: band),
+                                           hasBand: band != nil, decimals: decimals)
+                }
             }
             .padding(NoopMetrics.cardPadding)
             .background(NoopPanelSurface(cornerRadius: NoopMetrics.cardRadius))
@@ -467,7 +480,7 @@ struct GlanceEffortPage: View {
                                 ? "\(Int(set.zones[i].lower.rounded()))–\(Int(set.zones[i].upper.rounded())) bpm" : nil)
             }
         } else {
-            Text("No heart-rate zone time recorded today yet.")
+            Text("No heart-rate zone time recorded for this day.")
                 .font(StrandFont.subhead)
                 .foregroundStyle(StrandPalette.textTertiary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -522,10 +535,10 @@ struct GlanceRestPage: View {
             durationRow("sleep_rem_min", icon: "moon.fill", title: String(localized: "REM"), \.remMin)
             durationRow("sleep_deep_min", icon: "moon.circle.fill", title: String(localized: "Deep"), \.deepMin)
             durationRow("sleep_light_min", icon: "moon", title: String(localized: "Light"), \.lightMin)
-            let eff = GlanceHistory.trend(days: repo.days, through: dayKey, value: day?.efficiency, \.efficiency)
+            let eff = GlanceHistory.trend(days: repo.days, through: dayKey, value: day?.efficiencyPct, \.efficiencyPct)
             trendLink("sleep_efficiency", icon: "gauge.with.dots.needle.67percent", title: String(localized: "Efficiency"),
-                      value: GlanceFormat.whole(day?.efficiency, unit: "%"), eff,
-                      points: GlanceHistory.points(days: repo.days, through: dayKey, \.efficiency),
+                      value: GlanceFormat.whole(day?.efficiencyPct, unit: "%"), eff,
+                      points: GlanceHistory.points(days: repo.days, through: dayKey, \.efficiencyPct),
                       format: { "\(Int($0.rounded()))%" })
         }
         .task {

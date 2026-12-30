@@ -95,6 +95,18 @@ final class HealthKitBridge: ObservableObject {
         self.repo = repo
         self.appleDeviceId = appleDeviceId
         self.noopDeviceId = noopDeviceId
+        let store = self.store
+        HealthWorkoutDetailSource.fetch = { startTs, endTs in
+            await Self.workoutDetail(startTs: startTs, endTs: endTs, store: store)
+        }
+        DebugExport.healthLines = { [weak self] in
+            guard let self else { return [] }
+            await self.auditWorkouts(days: 30)
+            return ["Access: \(self.auth)", "Last sync: \(self.lastSync.map { "\($0)" } ?? "never")",
+                    "Last error: \(self.lastError ?? "none")",
+                    self.workoutWriteStatus ?? "Workouts: not written this session",
+                    self.heartRateWriteStatus ?? "Heart rate: not written this session", ""] + self.workoutAudit
+        }
         unlockObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -1434,12 +1446,15 @@ final class HealthKitBridge: ObservableObject {
                                    firmwareVersion: nil, softwareVersion: nil, localIdentifier: nil,
                                    udiDeviceIdentifier: nil)
         let existing = await ownWorkouts(fromTs: fromTs, toTs: toTs)
+        let nowTs = Int(Date().timeIntervalSince1970)
+        let held = Set(AutoWorkoutLog.load().filter { $0.waitsForHealth(now: nowTs) }.map(\.start))
         let plan = WorkoutWritebackPlan.plan(
             rows: rows.map {
                 // Only a strap-detected bout can still be growing. A workout ended in the app, or imported,
                 // is final the moment it exists, and holding it back made workouts reach Health 10 minutes late.
                 .init(key: key($0), signature: signature($0), startTs: $0.startTs, endTs: $0.endTs,
-                      maybeRunning: WorkoutSource.classify($0.source) == .detected && $0.endTs > toTs - WorkoutWritebackPlan.settleSeconds)
+                      maybeRunning: ($0.source == "manual" && held.contains($0.startTs))
+                        || (WorkoutSource.classify($0.source) == .detected && $0.endTs > toTs - WorkoutWritebackPlan.settleSeconds))
             },
             existing: existing.map {
                 .init(id: $0.uuid, key: ($0.metadata?[HKMetadataKeyExternalUUID] as? String) ?? "",
@@ -1490,10 +1505,22 @@ final class HealthKitBridge: ObservableObject {
             guard end > start else { continue }
             let config = HKWorkoutConfiguration()
             config.activityType = Self.activityType(forSport: row.sport)
+            // Indoor / outdoor and pool / open water are their own Health fields, not part of the type: a
+            // treadmill run is Running + indoor. Unset, Strava and Bevel read every run as outdoors.
+            let indoor = HealthWorkoutType.isIndoor(sport: row.sport)
+            let outdoor = !indoor && WorkoutCatalog.sport(named: row.sport)?.isDistanceSport == true
+            config.locationType = indoor ? .indoor : (outdoor ? .outdoor : .unknown)
+            let swim = HealthWorkoutType.swimmingLocation(forSport: row.sport)
+            if let swim { config.swimmingLocationType = swim }
             let builder = HKWorkoutBuilder(healthStore: store, configuration: config, device: strapDevice)
             do {
                 try await builder.beginCollection(at: start)
-                try await builder.addMetadata([HKMetadataKeyExternalUUID: key(row), Self.workoutSignatureKey: signature(row)])
+                // The signature is left exactly as it was: it is the duplicate check, and changing what it
+                // covers would make Health look new to every workout already written.
+                var meta: [String: Any] = [HKMetadataKeyExternalUUID: key(row), Self.workoutSignatureKey: signature(row)]
+                if indoor || outdoor { meta[HKMetadataKeyIndoorWorkout] = indoor }
+                if let swim { meta[HKMetadataKeySwimmingLocationType] = swim.rawValue }
+                try await builder.addMetadata(meta)
                 var extras: [HKSample] = []
                 if let kcal = row.energyKcal, kcal > 0,
                    let t = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned),
@@ -1598,7 +1625,7 @@ final class HealthKitBridge: ObservableObject {
     /// output back in as "apple-health" data — which would make the strap and "Apple Health" plot the
     /// same line for a strap-only user, and bias the apple-health average for someone who also has a
     /// watch. `HKSource.default()` is this app's own source. (Reimplemented from @vulnix0x4's PR #375.)
-    private static var notNoopAuthored: NSPredicate {
+    nonisolated private static var notNoopAuthored: NSPredicate {
         NSCompoundPredicate(notPredicateWithSubpredicate: HKQuery.predicateForObjects(from: [HKSource.default()]))
     }
 
@@ -1717,24 +1744,22 @@ final class HealthKitBridge: ObservableObject {
         ])
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             let q = HKSampleQuery(sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
-                var asleep: [String: Double] = [:], deep: [String: Double] = [:]
-                var rem: [String: Double] = [:], core: [String: Double] = [:]
-                for case let s as HKCategorySample in samples ?? [] {
-                    let mins = s.endDate.timeIntervalSince(s.startDate) / 60
-                    let day = HealthKitBridge.dayString(s.endDate)
+                // The importer's own rule, so a synced night and an imported export agree: one source per night.
+                let intervals = (samples ?? []).compactMap { $0 as? HKCategorySample }.compactMap { s -> SleepStageInterval? in
+                    let stage: SleepStage
                     switch s.value {
-                    case HKCategoryValueSleepAnalysis.asleepDeep.rawValue:
-                        deep[day, default: 0] += mins; asleep[day, default: 0] += mins
-                    case HKCategoryValueSleepAnalysis.asleepREM.rawValue:
-                        rem[day, default: 0] += mins; asleep[day, default: 0] += mins
-                    case HKCategoryValueSleepAnalysis.asleepCore.rawValue, HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue:
-                        core[day, default: 0] += mins; asleep[day, default: 0] += mins
-                    default:
-                        break
+                    case HKCategoryValueSleepAnalysis.asleepDeep.rawValue: stage = .asleepDeep
+                    case HKCategoryValueSleepAnalysis.asleepREM.rawValue: stage = .asleepREM
+                    case HKCategoryValueSleepAnalysis.asleepCore.rawValue: stage = .asleepCore
+                    case HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue: stage = .asleepUnspecified
+                    default: return nil
                     }
+                    return SleepStageInterval(stage: stage, start: s.startDate, end: s.endDate,
+                                              tzOffsetMin: TimeZone.current.secondsFromGMT(for: s.endDate) / 60,
+                                              sourceName: s.sourceRevision.source.bundleIdentifier)
                 }
-                for day in Set(asleep.keys) {
-                    sink(day, asleep[day], deep[day], rem[day], core[day])
+                for (day, n) in AppleHealthAggregator.sleepDaily(intervals) {
+                    sink(day, n.asleep, n.deep, n.rem, n.asleep - n.deep - n.rem)
                 }
                 cont.resume()
             }
@@ -1839,7 +1864,7 @@ final class HealthKitBridge: ObservableObject {
             }
         }
         RouteStore.storeAll(importedRoutes)
-        let profile = repo.strainProfile
+        let profile = repo.workoutStrainProfile
         var rows: [WorkoutRow] = []
         rows.reserveCapacity(workoutsAndRows.count)
         for workout in workoutsAndRows {
@@ -1859,7 +1884,7 @@ final class HealthKitBridge: ObservableObject {
             // session's mean and peak too.
             var samples = appleSamples
             var effort = profile.flatMap { Self.scoredEffort(appleSamples, profile: $0) }
-            if effort == nil, let profile {
+            if effort == nil {
                 let hrDeviceIds = Repository.workoutHrDeviceIds(
                     source: Self.appleWorkoutSource,
                     activeStrapId: repo.deviceId,
@@ -1867,8 +1892,11 @@ final class HealthKitBridge: ObservableObject {
                 let strapSamples = await repo.hrSamples(deviceIds: hrDeviceIds,
                                                         from: startTs, to: endTs,
                                                         limit: 20_000)
-                if let strapEffort = Self.scoredEffort(strapSamples, profile: profile) {
+                if let strapEffort = profile.flatMap({ Self.scoredEffort(strapSamples, profile: $0) }) {
                     effort = strapEffort
+                    samples = strapSamples
+                } else if !strapSamples.isEmpty,
+                          !HealthWorkoutDetail.isTrace(count: appleSamples.count, seconds: endTs - startTs) {
                     samples = strapSamples
                 }
             }
@@ -1883,8 +1911,12 @@ final class HealthKitBridge: ObservableObject {
             // profile got no heart rate at all from an import, because the old guard opened on
             // `guard let profile`: avg and max never needed one. Both still hold: when neither stream can
             // score an Effort, the watch's beats still answer the mean and peak.
-            let heartRate: (avg: Int, peak: Int)? = {
+            //
+            // One or two beats are a session's extremes (all Garmin Connect sends), not a sample of it: they
+            // answer the peak, and the midpoint of a high and a low is not a mean.
+            let heartRate: (avg: Int?, peak: Int)? = {
                 guard !samples.isEmpty else { return nil }
+                guard samples.count >= 3 else { return (nil, samples.map(\.bpm).max() ?? 0) }
                 let mean = Int((Double(samples.reduce(0) { $0 + $1.bpm }) / Double(samples.count)).rounded())
                 return (mean, samples.map(\.bpm).max() ?? mean)
             }()
@@ -1921,6 +1953,7 @@ final class HealthKitBridge: ObservableObject {
               samples.count >= effortMinimumSamples,
               last.ts - first.ts >= effortMinimumSpanSeconds else { return nil }
         return StrainScorer.strain(samples, maxHR: profile.hrMax,
+                                   restingHR: profile.restingHR ?? StrainScorer.defaultRestingHR,
                                    method: PuffinExperiment.effortMethod,
                                    sex: profile.sex)
     }
@@ -1946,9 +1979,49 @@ final class HealthKitBridge: ObservableObject {
         }
     }
 
+    /// The Health workout that starts within a few seconds of `startTs` (not one NOOP wrote), with its
+    /// route, heart rate and step samples. Nil when Health has no such workout or access is not granted.
+    nonisolated static func workoutDetail(startTs: Int, endTs: Int, store: HKHealthStore) async -> HealthWorkoutDetail? {
+        let from = Date(timeIntervalSince1970: TimeInterval(startTs - 10))
+        let to = Date(timeIntervalSince1970: TimeInterval(startTs + 10))
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            HKQuery.predicateForSamples(withStart: from, end: to, options: .strictStartDate),
+            notNoopAuthored,
+        ])
+        let workouts: [HKWorkout] = await withCheckedContinuation { cont in
+            let q = HKSampleQuery(sampleType: HKObjectType.workoutType(), predicate: predicate, limit: 5,
+                                  sortDescriptors: nil) { _, samples, _ in
+                cont.resume(returning: (samples ?? []).compactMap { $0 as? HKWorkout })
+            }
+            store.execute(q)
+        }
+        // The closest start; a watch and a phone app can both log one session.
+        guard let w = workouts.min(by: { abs($0.startDate.timeIntervalSince1970 - Double(startTs))
+                                          < abs($1.startDate.timeIntervalSince1970 - Double(startTs)) }) else { return nil }
+        let route = await fetchWorkoutRoute(for: w, store: store) ?? []
+        let hr = await fetchWorkoutHeartRate(for: w, store: store)
+        var steps: [(start: Int, end: Int, count: Double)] = []
+        if let type = HKQuantityType.quantityType(forIdentifier: .stepCount) {
+            let p = HKQuery.predicateForSamples(withStart: w.startDate, end: w.endDate, options: [])
+            steps = await withCheckedContinuation { cont in
+                let q = HKSampleQuery(sampleType: type, predicate: p, limit: HKObjectQueryNoLimit,
+                                      sortDescriptors: nil) { _, samples, _ in
+                    cont.resume(returning: (samples as? [HKQuantitySample] ?? []).map {
+                        (Int($0.startDate.timeIntervalSince1970), Int($0.endDate.timeIntervalSince1970),
+                         $0.quantity.doubleValue(for: .count()))
+                    })
+                }
+                store.execute(q)
+            }
+        }
+        // Too thin to be a recording: left out, so the page reads the strap's trace instead.
+        let trace = HealthWorkoutDetail.isTrace(count: hr.count, seconds: endTs - startTs)
+        return HealthWorkoutDetail(route: route, heartRate: trace ? hr : [], steps: steps)
+    }
+
     /// Read only HR samples associated with this HealthKit workout, excluding samples authored by NOOP.
     /// The workout association prevents same-window samples from unrelated sessions being counted.
-    private static func fetchWorkoutHeartRate(for workout: HKWorkout,
+    nonisolated private static func fetchWorkoutHeartRate(for workout: HKWorkout,
                                                store: HKHealthStore) async -> [HRSample] {
         guard let type = HKQuantityType.quantityType(forIdentifier: .heartRate) else { return [] }
         let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -2002,7 +2075,8 @@ final class HealthKitBridge: ObservableObject {
                         points.append(WorkoutRoutePoint(lat: loc.coordinate.latitude,
                                                         lon: loc.coordinate.longitude,
                                                         accuracyM: loc.horizontalAccuracy,
-                                                        tMs: Int64(loc.timestamp.timeIntervalSince1970 * 1000)))
+                                                        tMs: Int64(loc.timestamp.timeIntervalSince1970 * 1000),
+                                                        altM: loc.verticalAccuracy >= 0 ? loc.altitude : nil))
                     }
                     if done { cont.resume(returning: ()) }
                 }

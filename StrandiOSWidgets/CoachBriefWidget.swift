@@ -36,6 +36,7 @@ struct CoachBriefProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<CoachBriefEntry>) -> Void) {
+        WidgetStyle.apply()
         let entry = loadEntry()
         // Refresh every 30 minutes — the app pushes a reload via WidgetCenter when a new brief is
         // published, so this is just a safety net for when the app isn't running.
@@ -69,28 +70,13 @@ struct CoachBriefWidgetView: View {
 
     // MARK: - Lock Screen: accessoryRectangular
 
+    /// The brief itself in the whole space: a title row and a time left it 11 pt.
     private var rectangular: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(StrandPalette.accent)
-                Text("Coach")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(StrandPalette.textSecondary)
-                Spacer(minLength: 0)
-                if let date = entry.briefDate {
-                    Text(date, style: .time)
-                        .font(.caption2)
-                        .foregroundStyle(StrandPalette.textTertiary)
-                }
-            }
-            Text(briefDisplay)
-                .font(.system(size: 11))
-                .foregroundStyle(StrandPalette.textPrimary)
-                .lineLimit(3)
-                .minimumScaleFactor(0.8)
-        }
+        Text("\(Image(systemName: "sparkles")) \(briefDisplay)")
+            .font(.system(size: 14, weight: .medium))
+            .lineLimit(4)
+            .minimumScaleFactor(0.9)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Lock Screen: accessoryInline
@@ -143,16 +129,16 @@ struct CoachBriefWidgetView: View {
 
     /// The full brief text for the widget body, or a placeholder when there's no brief.
     private var briefDisplay: String {
-        entry.briefText ?? "No brief available."
+        entry.briefText ?? String(localized: "No brief available.")
     }
 
     /// One-line summary for the inline accessory (capped at ~100 chars).
     private var briefOneLine: String {
-        guard let text = entry.briefText else { return "Coach: no brief yet" }
+        guard let text = entry.briefText else { return String(localized: "Coach: no brief yet") }
         let firstLine = text.split(separator: "\n", omittingEmptySubsequences: true)
             .first.map(String.init) ?? text
         let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count > 100 else { return "Coach: \(trimmed)" }
+        guard trimmed.count > 100 else { return String(localized: "Coach: \(trimmed)") }
         let cut = trimmed.index(trimmed.startIndex, offsetBy: 100)
         return "Coach: \(trimmed[..<cut].trimmingCharacters(in: .whitespaces))…"
     }

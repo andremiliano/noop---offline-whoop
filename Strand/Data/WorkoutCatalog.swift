@@ -143,6 +143,10 @@ enum WorkoutCatalog {
         Sport(name: "Parkour", isDistanceSport: false),
         Sport(name: "Polo", isDistanceSport: false),
         Sport(name: "Skydiving", isDistanceSport: false),
+        // Multi-part races. Record each part with the live workout's Add button; these name the whole
+        // event when it is logged as one. GPS off, the EXTRA convention. Twin of ExerciseTypes EXTRA.
+        Sport(name: "Hyrox", isDistanceSport: false),
+        Sport(name: "Triathlon", isDistanceSport: false),
         Sport(name: "Other", isDistanceSport: false),
     ]
 
@@ -158,11 +162,15 @@ enum WorkoutCatalog {
         return all.first { $0.name.caseInsensitiveCompare(q) == .orderedSame }
     }
 
-    /// Catalogue filtered by a search query (empty → the whole list). Names only, case-insensitive.
+    /// Catalogue filtered by a search query (empty → the whole list). English or translated name,
+    /// case-insensitive.
     static func matching(_ query: String) -> [Sport] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return all }
-        return all.filter { $0.name.range(of: q, options: .caseInsensitive) != nil }
+        return all.filter {
+            $0.name.range(of: q, options: .caseInsensitive) != nil
+                || WorkoutSource.localizedSport($0.name).range(of: q, options: .caseInsensitive) != nil
+        }
     }
 
     /// Sports where a step count is meaningful , feet on the ground , so the workout summary can show

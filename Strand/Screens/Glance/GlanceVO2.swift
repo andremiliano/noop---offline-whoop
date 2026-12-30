@@ -20,6 +20,8 @@ struct GlanceVO2 {
     /// The tile and page title: says "estimate" when it is NOOP's own figure.
     var title: String { isEstimate ? String(localized: "VO₂ Max (estimate)") : String(localized: "VO₂ Max") }
     let status: GlanceStatus
+    /// For NOOP's own estimate, what it means and Apple's figure beside it; nil for Apple's value.
+    var note: String? = nil
 
     /// A whole-number count with the locale's grouping, "8,412".
     static func count(_ v: Double) -> String {
@@ -30,7 +32,9 @@ struct GlanceVO2 {
         return f.string(from: NSNumber(value: v.rounded())) ?? "\(Int(v.rounded()))"
     }
 
-    static func text(_ v: Double) -> String { String(format: "%.1f ml/kg", locale: AppLanguage.activeLocale, v) }
+    /// Whole numbers, as the Health card and Today card print it: the estimate is good to about 6, so a
+    /// tenth moving with one beat of resting heart rate reads as a fitness change that did not happen.
+    static func text(_ v: Double) -> String { String(format: "%.0f ml/kg", locale: AppLanguage.activeLocale, v) }
 
     /// The five ranges for this age and sex as chart zones plus the note under them, or nil when the
     /// profile has no male/female sex to read the table by.
@@ -51,17 +55,46 @@ struct GlanceVO2 {
         return z.first { $0.contains(value) }?.name
     }
 
+    /// What NOOP's estimate can and cannot say. The Nes model's standard error is 5.7 ml/kg/min; the
+    /// no-waist fallback is rougher, hence "or more".
+    static var estimateNote: String {
+        String(localized: "VO₂max is an estimate from resting heart rate and activity, give or take 6 or more. It isn't measured from your runs, so small changes don't mean your fitness changed.")
+    }
+
+    /// Apple Health's most recent VO₂ max beside NOOP's, dated, or nil when Health holds none. The two use
+    /// different methods, so they are stated side by side and never blended.
+    @MainActor
+    static func appleNote(_ repo: Repository) async -> String? {
+        guard let last = await repo.series(key: "vo2max", source: "apple-health", days: 400)
+            .filter({ $0.value.isFinite && $0.value > 0 }).max(by: { $0.day < $1.day }) else { return nil }
+        let value = String(format: "%.0f", locale: AppLanguage.activeLocale, last.value)
+        return String(localized: "Apple Health's last estimate: \(value), on \(Self.dayText(last.day)).")
+    }
+
+    /// "15 Jun 2026" from a yyyy-MM-dd key, in the app's language.
+    static func dayText(_ day: String) -> String {
+        let parse = DateFormatter()
+        parse.locale = Locale(identifier: "en_US_POSIX")
+        parse.dateFormat = "yyyy-MM-dd"
+        guard let date = parse.date(from: day) else { return day }
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: AppLanguage.activeLocale))
+    }
+
     @MainActor
     static func load(_ repo: Repository) async -> GlanceVO2? {
-        let measured = await repo.series(key: "vo2max", source: "apple-health", days: 400)
-        let (key, raw): (String, [(day: String, value: Double)]) = !measured.isEmpty
-            ? ("vo2max", measured)
-            : ("vo2max_est", await repo.exploreSeries(key: "vo2max_est", source: "my-whoop").map { ($0.day, $0.value) })
+        // NOOP's own weekly estimate first, as Health and the Today card show it, so the app states one
+        // VO₂ max. Apple's reading stands in only when there is no estimate.
+        let estimate = await repo.exploreSeries(key: "vo2max_est", source: "my-whoop").map { (day: $0.day, value: $0.value) }
+        let (key, raw): (String, [(day: String, value: Double)]) = !estimate.isEmpty
+            ? ("vo2max_est", estimate)
+            : ("vo2max", await repo.series(key: "vo2max", source: "apple-health", days: 400))
         let points = raw.filter { $0.value.isFinite && $0.value > 0 }.sorted { $0.day < $1.day }
         guard let last = points.last else { return nil }
         let prior = points.dropLast().map(\.value)
         let result = UsualRange.evaluate(value: last.value, history: Array(prior))
-        return GlanceVO2(points: points, metricKey: key, latest: last.value, isEstimate: key == "vo2max_est",
-                         range: result.band, status: .usual(result))
+        let isEstimate = key == "vo2max_est"
+        let note = isEstimate ? [estimateNote, await appleNote(repo)].compactMap { $0 }.joined(separator: " ") : nil
+        return GlanceVO2(points: points, metricKey: key, latest: last.value, isEstimate: isEstimate,
+                         range: result.band, status: .usual(result), note: note)
     }
 }

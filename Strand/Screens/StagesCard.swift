@@ -217,17 +217,17 @@ struct StageDetailView: View {
             // size and heights do not compare between nights; the strap calibrates no absolute magnitude.
             // This copy renders on Today (`TodayView`, `LiquidTodayView`), so letting the two drift would
             // put two different names on one chart across two screens.
-            Text("Move, relative to tonight")
-                .font(StrandFont.footnote)
-                .foregroundStyle(StrandPalette.textTertiary)
             if night.motionEpochs.count >= 2 {
+                Text("Move, relative to tonight")
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textTertiary)
                 MotionTrace(epochs: night.motionEpochs, height: 40, tint: StrandPalette.restColor)
                     .padding(.horizontal, 10)
             } else {
                 Text("No movement detail for this night")
                     .font(StrandFont.footnote)
                     .foregroundStyle(StrandPalette.textTertiary)
-                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(Text("No movement detail recorded for this night"))
             }
         }
@@ -486,7 +486,6 @@ struct StageDetailView: View {
             // Selecting a stage tints the trace + washes the chart columns during that stage.
             SleepHRChart(nightHR: nightHR, intervals: smoothed, origin: origin, span: span, night: night,
                          selectedStage: selectedStage, timeFormatter: Self.stageAxisFormatter)
-                .frame(height: 124)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 2)
             stageTimelineRow(.awake, minutes: s.awake, percent: stageSharePercent(.awake, s), intervals: smoothed, origin: origin, span: span)
@@ -720,12 +719,7 @@ struct StageDetailView: View {
 
     /// Efficiency in percent. Prefer the stored session value, else asleep / time-in-bed.
     private func efficiencyPct(_ night: Night) -> Double? {
-        if let stored = night.session.efficiency ?? repo.today?.efficiency {
-            return stored <= 1.0 ? stored * 100 : stored
-        }
-        let bed = night.timeInBed
-        guard bed > 0 else { return nil }
-        return Swift.min(100, night.stages.asleep / bed * 100)
+        night.efficiencyPct(todayEfficiency: repo.today?.efficiency)
     }
 
     private func durationText(_ minutes: Double) -> String {

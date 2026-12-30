@@ -183,13 +183,15 @@ public enum AppleHealthAggregator {
         struct Night {
             var deep = 0.0, rem = 0.0, core = 0.0, unspecified = 0.0, awake = 0.0, inBed = 0.0
         }
-        var byDay: [String: Night] = [:]
+        // Per source: a watch and a sleep app both record the same night, and adding them doubled it.
+        var byDay: [String: [String: Night]] = [:]
 
         for iv in intervals {
             let minutes = max(0, iv.end.timeIntervalSince(iv.start)) / 60.0
             // Wake day = local day of the interval end.
             let day = localDay(iv.end, tzOffsetMin: iv.tzOffsetMin)
-            var n = byDay[day] ?? Night()
+            let source = iv.sourceName ?? ""
+            var n = byDay[day]?[source] ?? Night()
             switch iv.stage {
             case .asleepDeep:        n.deep += minutes
             case .asleepREM:         n.rem += minutes
@@ -199,13 +201,20 @@ public enum AppleHealthAggregator {
             case .inBed:             n.inBed += minutes
             case .unknown:           break
             }
-            byDay[day] = n
+            byDay[day, default: [:]][source] = n
         }
 
         var out: [String: (asleep: Double, deep: Double, rem: Double, core: Double, awake: Double, inBed: Double)] = [:]
-        for (day, n) in byDay {
+        for (day, sources) in byDay {
+            // The source that staged the night, else the one that saw the most of it; name order breaks ties.
+            func rank(_ n: Night) -> (Double, Double) {
+                (n.deep + n.rem > 0 ? 1 : 0, n.core + n.deep + n.rem + n.unspecified)
+            }
+            guard let n = sources.sorted(by: { $0.key < $1.key }).map(\.value)
+                .max(by: { rank($0) < rank($1) }) else { continue }
             let asleep = n.core + n.deep + n.rem + n.unspecified
-            out[day] = (asleep: asleep, deep: n.deep, rem: n.rem, core: n.core, awake: n.awake, inBed: n.inBed)
+            out[day] = (asleep: asleep, deep: n.deep, rem: n.rem, core: n.core, awake: n.awake,
+                        inBed: sources.values.map(\.inBed).max() ?? 0)
         }
         return out
     }

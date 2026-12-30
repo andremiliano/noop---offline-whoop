@@ -40,12 +40,75 @@ public struct WidgetSnapshot: Codable, Equatable {
     /// so the widget cannot show yesterday's afternoon under today's date while waiting for the first
     /// scorable hour after midnight.
     public var stressDay: Int?
+    /// The app's chart look (`ChartStyle.storageKey`'s raw value). The extension cannot read the app's
+    /// own defaults, so without this every widget and Live Activity drew the default look whatever the
+    /// app was set to. iOS-only, like the families that read it; optional so older snapshots decode.
+    public var chartStyle: String?
+    /// The stored weekly Body Age and the wearer's age it is compared with, for the Body Age widget.
+    public var bodyAge: Double?
+    public var age: Int?
+    /// Last night and tonight exactly as Today states them (`SleepModel`, `TonightPlan`), for the Sleep
+    /// widget. Written by Today when it builds them and carried forward by the full publish, which does not.
+    public var lastNightAsleepMin: Int?
+    public var lastNightEfficiency: Int?
+    public var tonightBedtime: Date?
+    public var tonightWake: Date?
+    public var tonightNeedMin: Int?
+    /// Today's steps as Today states them (the strap's live count where it is ahead of the stored total).
+    /// Optional so older snapshots decode.
+    public var steps: Int?
+    /// A typical day's steps as Today states it, and the HRV and resting heart rate Charge compares a night with.
+    public var stepsTypical: Int?
+    public var hrvNormal: Int?
+    public var restingHrNormal: Int?
+    /// The newest workout of the last two weeks, for the Last workout widget.
+    public var lastWorkout: LastWorkout?
+
+    public struct LastWorkout: Codable, Equatable {
+        /// The English name: it picks the icon.
+        public var sport: String
+        /// The same in the reader's language. nil in a snapshot saved by an older version.
+        public var sportLabel: String?
+        public var start: Date
+        public var minutes: Int
+        /// 0–100 for the bar; the display string carries the wearer's Effort scale.
+        public var effort: Int?
+        public var effortDisplay: String?
+
+        public init(sport: String, sportLabel: String? = nil, start: Date, minutes: Int, effort: Int? = nil, effortDisplay: String? = nil) {
+            self.sport = sport
+            self.sportLabel = sportLabel
+            self.start = start
+            self.minutes = minutes
+            self.effort = effort
+            self.effortDisplay = effortDisplay
+        }
+    }
+    /// When the night above ended, so a widget stops calling it "last night" once it is not.
+    public var lastNightWake: Date?
+
+    /// The snapshot as it may be shown at `now`: a value whose label says "today", "last night" or live is
+    /// dropped once it no longer is. Resolved on read, since nothing runs at midnight to tidy the App Group.
+    public func asShown(at now: Date, calendar: Calendar = .current) -> WidgetSnapshot {
+        var s = self
+        s.bpm = HrDisplay.resolve(bpm: bpm, newestPointTs: hrSeries?.last?.ts, now: now).bpm
+        if !calendar.isDate(updated, inSameDayAs: now) {
+            s.steps = nil
+            s.effort = nil
+            s.effortDisplay = nil
+        }
+        if let lastNightWake, now.timeIntervalSince(lastNightWake) > 22 * 3_600 {
+            s.lastNightAsleepMin = nil
+            s.lastNightEfficiency = nil
+        }
+        return s
+    }
 
     public init(recovery: Int?, bpm: Int?, batteryPct: Int?, bonded: Bool, updated: Date,
                 effort: Int? = nil, rest: Int? = nil, hrv: Int? = nil, restingHr: Int? = nil,
                 effortDisplay: String? = nil, effortWhoop: Bool? = nil,
                 hrSeries: [HrPoint]? = nil, stressSeries: [StressPoint]? = nil,
-                stressDay: Int? = nil) {
+                stressDay: Int? = nil, chartStyle: String? = nil, bodyAge: Double? = nil, age: Int? = nil) {
         self.recovery = recovery
         self.bpm = bpm
         self.batteryPct = batteryPct
@@ -60,6 +123,9 @@ public struct WidgetSnapshot: Codable, Equatable {
         self.hrSeries = hrSeries
         self.stressSeries = stressSeries
         self.stressDay = stressDay
+        self.chartStyle = chartStyle
+        self.bodyAge = bodyAge
+        self.age = age
     }
 
     /// The curve to DRAW: what was published, unless it belongs to a day that is over.
@@ -144,9 +210,20 @@ public struct WidgetSnapshot: Codable, Equatable {
     public static var placeholder: WidgetSnapshot {
         // Gallery / pre-publish stand-in: realistic Charge · Effort · Rest on the 0–100 axis so the
         // three-ring Home Screen layouts (and the large grid) preview with filled arcs, not dashes.
-        WidgetSnapshot(recovery: 72, bpm: 58, batteryPct: 84, bonded: true, updated: Date(),
-                       effort: 38, rest: 81, hrv: 64, restingHr: 52,
-                       effortDisplay: "38", effortWhoop: false)
+        var s = WidgetSnapshot(recovery: 72, bpm: 58, batteryPct: 84, bonded: true, updated: Date(),
+                               effort: 38, rest: 81, hrv: 64, restingHr: 52,
+                               effortDisplay: "38", effortWhoop: false, bodyAge: 31, age: 34)
+        s.steps = 8_241
+        s.lastNightAsleepMin = 452
+        s.lastNightEfficiency = 93
+        s.tonightBedtime = Calendar.current.date(bySettingHour: 23, minute: 15, second: 0, of: Date())
+        s.tonightWake = s.tonightBedtime?.addingTimeInterval(8 * 3_600)
+        s.stepsTypical = 9_500
+        s.hrvNormal = 60
+        s.restingHrNormal = 54
+        s.lastWorkout = LastWorkout(sport: "Running", start: Calendar.current.startOfDay(for: Date()).addingTimeInterval(9 * 3_600),
+                                    minutes: 42, effort: 54, effortDisplay: "54")
+        return s
     }
 
     /// Honest runtime state when the app has not published a readable snapshot yet. Unlike
@@ -228,7 +305,21 @@ public struct WidgetSnapshot: Codable, Equatable {
             // until some unrelated field moved. The DAY joins it too, so the first publish after
             // midnight still reaches WidgetKit even when the new day has no scored hour yet.
             || previous.stressSeries != next.stressSeries
+            || previous.chartStyle != next.chartStyle
+            || previous.bodyAge != next.bodyAge
+            || previous.age != next.age
+            || previous.lastNightAsleepMin != next.lastNightAsleepMin
+            || previous.lastNightEfficiency != next.lastNightEfficiency
+            || previous.tonightBedtime != next.tonightBedtime
+            || previous.tonightWake != next.tonightWake
+            || previous.tonightNeedMin != next.tonightNeedMin
             || previous.stressDay != next.stressDay
+            || previous.stepsTypical != next.stepsTypical
+            || previous.hrvNormal != next.hrvNormal
+            || previous.restingHrNormal != next.restingHrNormal
+            || previous.lastWorkout != next.lastWorkout
+            // In hundreds: a walk would otherwise spend a widget reload every minute on the last digits.
+            || previous.steps.map { $0 / 100 } != next.steps.map { $0 / 100 }
     }
 
     /// A live-only update may reuse score fields only within the same local calendar day. At rollover,

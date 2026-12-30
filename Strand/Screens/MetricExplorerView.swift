@@ -1086,6 +1086,18 @@ struct MetricDetailView: View {
     /// Phase 1 is this metric's own series + provenance — everything the visible screen needs. `loaded`
     /// flips there. Phase 2 is the catalog scan, awaited afterwards, and only the correlation card waits
     /// on it. Same reads, same results, same order; only the gate moved.
+    /// Today's steps as Today states them: the strap's live count where it is ahead of the stored total,
+    /// so the two screens never show different figures for the same day.
+    private func withLiveToday(_ values: [(day: String, value: Double)]) -> [(day: String, value: Double)] {
+        guard let live = TodayLive.steps(ticks: TodayLive.shared.stepTicks(on: Date()), ticksPerStep: profile.stepTicksPerStep)
+        else { return values }
+        let today = Repository.localDayKey(Date())
+        guard let i = values.lastIndex(where: { $0.day == today }) else { return values }
+        var out = values
+        out[i].value = max(out[i].value, live)
+        return out
+    }
+
     private func load() async {
         // Phase 1 — what the screen actually draws.
         let requestedRange = range
@@ -1111,7 +1123,7 @@ struct MetricDetailView: View {
         // A range tap changes the task identity. Do not let a cancelled bounded read overwrite a newer
         // full-history ALL read (or vice versa) if the underlying store await completes late.
         guard !Task.isCancelled, !isStepsDetail || requestedRange == range else { return }
-        series = loadedSeries
+        series = isStepsDetail ? withLiveToday(loadedSeries) : loadedSeries
         // Per-day provenance for the readings table (task #8). resolvedSeries names the source that
         // actually supplied each day (imported strap / on-device / Apple Health / Health Connect).
         if metric.key == "vo2max_est" {

@@ -61,9 +61,38 @@ enum HostedTrendData {
 
     private static func points(_ days: [DailyMetric], _ value: (DailyMetric) -> Double?) -> [TrendPoint] {
         days.compactMap { d in
-            guard let v = value(d), let dt = dayParser.date(from: d.day) else { return nil }
+            guard let v = value(d), let dt = dayDate(d.day) else { return nil }
             return TrendPoint(date: dt, value: v)
         }
+    }
+
+    /// A banked `yyyy-MM-dd` day as its UTC-midnight `Date`, identical to `dayParser.date(from:)`.
+    ///
+    /// PERF: `DateFormatter.date(from:)` costs tens of microseconds a call, and Trends parses every day of
+    /// history once per metric on a range switch (five metrics over years of days), plus the year strip
+    /// and Training Load on every render. The canonical zero-padded form is converted arithmetically
+    /// (days-from-civil, proleptic Gregorian, exact for these years); anything else falls through to the
+    /// formatter, so odd input resolves exactly as it always did.
+    static func dayDate(_ day: String) -> Date? {
+        let u = Array(day.utf8)
+        guard u.count == 10, u[4] == 45, u[7] == 45 else { return dayParser.date(from: day) }
+        func num(_ r: Range<Int>) -> Int? {
+            var n = 0
+            for i in r { let c = Int(u[i]) - 48; guard c >= 0, c <= 9 else { return nil }; n = n * 10 + c }
+            return n
+        }
+        guard let y = num(0..<4), let m = num(5..<7), let d = num(8..<10),
+              y >= 1900, (1...12).contains(m), d >= 1 else { return dayParser.date(from: day) }
+        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+        let monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        guard d <= monthDays[m - 1] else { return dayParser.date(from: day) }
+        // Howard Hinnant's days_from_civil: days since 1970-01-01.
+        let yy = m <= 2 ? y - 1 : y
+        let era = yy / 400
+        let yoe = yy - era * 400
+        let doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return Date(timeIntervalSince1970: Double(era * 146_097 + doe - 719_468) * 86_400)
     }
 }
 

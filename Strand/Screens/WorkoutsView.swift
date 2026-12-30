@@ -57,6 +57,8 @@ struct WorkoutsView: View {
     /// slice). First paint loads a bounded window; selecting a wider range than is loaded lazily pages in
     /// the rest (`expandWindow`).
     @State private var allRows: [WorkoutRow]
+    /// Start times of the workouts NOOP added by itself.
+    @State private var automatic: Set<Int> = []
     @State private var loaded: Bool
     @State private var seededInitialRange = false
     /// Current (the most recent sessions) or Archived (everything older). A view split only: archived rows
@@ -213,6 +215,7 @@ struct WorkoutsView: View {
                 if let postLogNote { postLogBanner(postLogNote) }
                 effortHero(rows: windowRows, effectiveRange: resolved, groups: groups)
                 summarySection(rows: windowRows, effectiveRange: resolved, groups: groups)
+                TrainingBalanceCard(reloadKey: repo.refreshSeq &+ allRows.count)
                 heatmapSection()
                 breakdownSection(groups: groups, rows: windowRows)
                 if let z = zonesSummary {
@@ -227,6 +230,7 @@ struct WorkoutsView: View {
             // #797: read only the currently-loaded window (bounded on first paint), not the whole history.
             let r = await repo.workoutRows(days: loadedWindowDays ?? 4000)
             allRows = r
+            automatic = Self.automaticStarts()
             let wasLoaded = loaded
             loaded = true
             if !wasLoaded {
@@ -263,6 +267,9 @@ struct WorkoutsView: View {
             ManualWorkoutSheet(editing: target.editing) { row, replacing in
                 Task {
                     // A copy pre-fills the form but replaces nothing — see `WorkoutSheetTarget.isCopy`.
+                    if let replacing, !target.isCopy, replacing.source == "manual" {
+                        repo.noteAutoWorkoutEdited(start: replacing.startTs, sport: row.sport)   // before the row, so no scan slips between
+                    }
                     await repo.saveManualWorkout(row, replacing: target.isCopy ? nil : replacing)
                     // #598: rescore the just-added workout from the strap's HR for its window NOW, so its
                     // average / peak HR, strain and calories appear immediately (from your own strap data)
@@ -272,7 +279,7 @@ struct WorkoutsView: View {
                     await reload()
                     // Post-log note (#439): if this sport now has a solid/building recovery-cost
                     // entry, surface its personal-pattern sentence as a transient caption.
-                    await showPostLogNote(forSport: WorkoutSource.displaySport(row.sport))
+                    await showPostLogNote(forSport: WorkoutSource.editableSport(row.sport))
                 }
             }
         }
@@ -313,6 +320,12 @@ struct WorkoutsView: View {
     /// (`effectiveRange`) still covers a now-empty window.
     private func reload() async {
         allRows = await repo.workoutRows(days: loadedWindowDays ?? 4000)
+        automatic = Self.automaticStarts()
+    }
+
+    /// Start times of the workouts NOOP added by itself, for their badge and "Change type".
+    private static func automaticStarts() -> Set<Int> {
+        AutoWorkoutLog.marks()
     }
 
     // MARK: - Heart-rate recovery trend (#516)
@@ -324,8 +337,7 @@ struct WorkoutsView: View {
     /// Reusing the caller's rows removes the second pass; taking them as a parameter (rather than a
     /// computed property reading `effectiveRange` again) is what makes the reuse possible.
     private func recoveryTrendRows(from unscopedRows: [WorkoutRow]) -> [WorkoutRow] {
-        guard let last = latestTs else { return [] }
-        let cutoff = last - 90 * 86_400
+        let cutoff = windowEnd - 90 * 86_400
         return unscopedRows.filter { $0.startTs >= cutoff }.sorted { $0.startTs < $1.startTs }
     }
 
@@ -412,7 +424,7 @@ struct WorkoutsView: View {
             await MainActor.run { postLogNote = nil }
             return
         }
-        let sentence = match.sentence()
+        let sentence = match.localizedSentence
         await MainActor.run { withAnimation(.easeOut(duration: 0.2)) { postLogNote = sentence } }
         // Auto-dismiss after a few seconds (transient caption, not a permanent card).
         try? await Task.sleep(nanoseconds: 7_000_000_000)
@@ -446,6 +458,11 @@ struct WorkoutsView: View {
 
     // MARK: - Row actions (edit · relabel · dismiss · delete)
 
+    private func automaticEntry(_ row: WorkoutRow) -> AutoWorkoutEntry? {
+        guard automatic.contains(row.startTs), row.source == "manual" else { return nil }
+        return AutoWorkoutLog.load().first { $0.start == row.startTs && !$0.removed }
+    }
+
     private func editWorkout(_ row: WorkoutRow, isCopy: Bool = false) {
         sheet = WorkoutSheetTarget(editing: row, isCopy: isCopy)
     }
@@ -454,7 +471,7 @@ struct WorkoutsView: View {
         Task {
             await repo.relabelDetected(row, sport: sport)
             await reload()
-            await showPostLogNote(forSport: WorkoutSource.displaySport(sport))
+            await showPostLogNote(forSport: WorkoutSource.editableSport(sport))
         }
     }
 
@@ -571,7 +588,7 @@ struct WorkoutsView: View {
             content()
         } label: {
             HStack(spacing: 4) {
-                Text(title).font(StrandFont.footnote).lineLimit(1)
+                Text(title).font(StrandFont.footnote).lineLimit(1).minimumScaleFactor(0.7)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
             .frame(maxWidth: .infinity)
@@ -628,9 +645,9 @@ struct WorkoutsView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// The latest session start (anchors every window — windows are relative to the
-    /// most recent session, not "now", so an old log still resolves).
-    private var latestTs: Int? { allRows.map(\.startTs).max() }
+    /// Windows end now: "last 7 days" counted from the latest session took in older ones after a few days off.
+    /// An old log still resolves, because an empty window widens (`effectiveRange`).
+    private var windowEnd: Int { Int(Date().timeIntervalSince1970) }
 
     /// The active filter (#64), composed once. Sport / source / search all apply AFTER the window cut,
     /// so the effort hero, tiles, breakdown, zones and list all read one filtered set.
@@ -638,9 +655,6 @@ struct WorkoutsView: View {
         WorkoutFilter(sport: sportFilter, sourceClass: sourceFilter, search: searchText)
     }
 
-    /// Sessions inside a given range, RELATIVE TO THE LATEST session, then passed through the active
-    /// filter. `.all` = all. The window anchor (`latestTs`) is the newest of ALL loaded rows so the
-    /// window doesn't shift when a filter narrows the set.
     /// Which slice of the history the list is showing.
     ///
     /// A VIEW split, never a delete. Archived rows stay in the database untouched and are one tap away,
@@ -683,11 +697,11 @@ struct WorkoutsView: View {
         return rows.filter { scope == .current ? newest.contains(key($0)) : !newest.contains(key($0)) }
     }
 
+    /// Sessions inside a given range, then passed through the active filter. `.all` = all.
     private func sessions(for r: Range) -> [WorkoutRow] {
         let windowed: [WorkoutRow]
         if let days = r.days {
-            guard let last = latestTs else { return [] }
-            let cutoff = last - days * 86_400
+            let cutoff = windowEnd - days * 86_400
             windowed = allRows.filter { $0.startTs >= cutoff }
         } else {
             windowed = allRows
@@ -734,9 +748,8 @@ struct WorkoutsView: View {
 
     /// Pick the tightest range that still holds ≥2 sessions; otherwise show All.
     private func defaultRange(for source: [WorkoutRow]) -> Range {
-        guard let last = source.map(\.startTs).max() else { return .all }
         for r in Range.allCases where r.days != nil {
-            let cutoff = last - (r.days ?? 0) * 86_400
+            let cutoff = windowEnd - (r.days ?? 0) * 86_400
             if source.filter({ $0.startTs >= cutoff }).count >= 2 { return r }
         }
         return .all
@@ -842,7 +855,8 @@ struct WorkoutsView: View {
                 heroCountStat(String(localized: "Sessions"), value: Double(rows.count),
                               format: { "\(Int($0.rounded()))" }, tint: StrandPalette.effortColor)
                 heroStat(String(localized: "Active"), String(localized: "\(oneDecimal(totalTimeH))h"), tint: StrandPalette.textPrimary)
-                heroStat(String(localized: "Top sport"), modal.count > 0 ? "\(modal.count)×" : "—",
+                heroStat(modal.count > 0 ? WorkoutSource.displaySport(modal.sport) : String(localized: "Top sport"),
+                         modal.count > 0 ? "\(modal.count)×" : "—",
                          tint: StrandPalette.effortBright)
             }
             Text(modal.count > 0
@@ -1031,7 +1045,7 @@ struct WorkoutsView: View {
                      caption: String(localized: "covered"),
                      accent: StrandPalette.metricCyan)
             StatTile(label: "Most Active",
-                     value: modal.sport,
+                     value: WorkoutSource.displaySport(modal.sport),
                      caption: modal.count > 0
                          ? (modal.count == 1 ? String(localized: "1 session") : String(localized: "\(modal.count) sessions"))
                          : nil,
@@ -1071,7 +1085,7 @@ struct WorkoutsView: View {
                     Text(WorkoutSource.displaySport(g.sport))
                         .font(StrandFont.headline)
                         .foregroundStyle(StrandPalette.textPrimary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Text("\(g.count)")
                         .font(StrandFont.number(15))
@@ -1431,7 +1445,7 @@ struct WorkoutsView: View {
                 Text(WorkoutSource.displaySport(row.sport))
                     .font(StrandFont.subhead)
                     .foregroundStyle(StrandPalette.textPrimary)
-                    .lineLimit(1)
+                    .lineLimit(1).minimumScaleFactor(0.7)
             }
             .frame(width: ColWidth.sport, alignment: .leading)
 
@@ -1449,7 +1463,7 @@ struct WorkoutsView: View {
 
             HStack {
                 Spacer(minLength: 0)
-                sourceBadge(row.source)
+                sourceBadge(row)
             }
             .frame(width: ColWidth.source, alignment: .trailing)
 
@@ -1513,7 +1527,7 @@ struct WorkoutsView: View {
                         Text(WorkoutSource.displaySport(row.sport))
                             .font(StrandFont.subhead)
                             .foregroundStyle(StrandPalette.textPrimary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         Text(Self.effortCellLabel(strain: row.strain, scale: effortScale))
                             .font(StrandFont.number(15))
@@ -1522,10 +1536,9 @@ struct WorkoutsView: View {
                     Text(compactRowSubtitle(row))
                         .font(StrandFont.footnote)
                         .foregroundStyle(StrandPalette.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                sourceBadge(row.source)
+                sourceBadge(row)
                 // Reserve the ••• column width inside the label; the interactive Menu is overlaid on top
                 // (below) so it captures its own taps instead of being swallowed by the row button (#318).
                 if !selectionMode {
@@ -1626,13 +1639,22 @@ struct WorkoutsView: View {
         case .detected:
             Menu("Re-label as") {
                 ForEach(Self.relabelSports, id: \.self) { sport in
-                    Button(sport) { relabel(row, to: sport) }
+                    Button(WorkoutSource.displaySport(sport)) { relabel(row, to: sport) }
                 }
             }
             Button("Edit details…") { editWorkout(row) }
             Divider()
             Button("Dismiss (not a workout)", role: .destructive) { dismiss(row) }
         case .manual:
+            if let auto = automaticEntry(row) {
+                Menu("Change type") {
+                    ForEach(auto.alternatives + Self.relabelSports.filter { !auto.alternatives.contains($0) && $0 != auto.sport }, id: \.self) { sport in
+                        Button { Task { await repo.setAutoWorkoutType(start: row.startTs, sport: sport); await reload() } } label: {
+                            Text(verbatim: WorkoutSource.displaySport(sport))
+                        }
+                    }
+                }
+            }
             Button("Edit…") { editWorkout(row) }
             Divider()
             Button("Delete", role: .destructive) { delete(row) }
@@ -1645,7 +1667,7 @@ struct WorkoutsView: View {
     /// A manual-source copy of an imported row, so "Duplicate as manual" opens the add sheet pre-filled
     /// without ever mutating the imported original (the sheet saves under the strap source).
     private func asManualCopy(_ row: WorkoutRow) -> WorkoutRow {
-        WorkoutRow(startTs: row.startTs, endTs: row.endTs, sport: WorkoutSource.displaySport(row.sport),
+        WorkoutRow(startTs: row.startTs, endTs: row.endTs, sport: WorkoutSource.editableSport(row.sport),
                    source: "manual", durationS: row.durationS, energyKcal: row.energyKcal,
                    avgHr: row.avgHr, maxHr: row.maxHr, strain: row.strain, distanceM: row.distanceM,
                    zonesJSON: row.zonesJSON, notes: row.notes, steps: row.steps)
@@ -1669,9 +1691,12 @@ struct WorkoutsView: View {
     /// Source badge built from the locked SourceBadge component (no custom capsule). Four origins:
     /// Whoop (import), Apple (import), Detected (on-device auto-detector — honestly labelled so a
     /// duplicate is recognisable and removable), Manual (user-logged).
-    private func sourceBadge(_ source: String) -> some View {
+    private func sourceBadge(_ row: WorkoutRow) -> some View {
         let (label, tint, a11y): (String, Color, String) = {
-            switch WorkoutSource.classify(source) {
+            if automatic.contains(row.startTs), row.source == "manual" {
+                return (String(localized: "Auto"), StrandPalette.metricPurple, String(localized: "Added automatically by NOOP"))
+            }
+            switch WorkoutSource.classify(row.source) {
             case .whoop:    return (String(localized: "Whoop"), StrandPalette.accent, String(localized: "Source Whoop"))
             case .apple:    return (String(localized: "Apple"), StrandPalette.metricCyan, String(localized: "Source Apple Health"))
             case .detected: return (String(localized: "Detected"), StrandPalette.metricPurple, String(localized: "Source on-device detected"))
@@ -1783,7 +1808,7 @@ struct WorkoutsView: View {
 
     private static let dateFmt: DateFormatter = {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
+        f.locale = .autoupdatingCurrent   // shown, never parsed: month names follow the reader's language
         f.dateFormat = "d MMM yyyy"
         return f
     }()
@@ -2016,6 +2041,7 @@ private struct WorkoutRecoveryTrendChart: View {
                 .animation(StrandMotion.fade, value: hoverX)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .contentShape(Rectangle())
+                .chartTouchScrub($hoverX)
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     // Non-animating transaction: otherwise crossing the plot edge re-runs the line's
                     // draw-on animation and flickers the curve (mirrors TrendChart #104).

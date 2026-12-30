@@ -14,110 +14,109 @@ import WhoopStore
 struct GlanceTonightCard: View {
     let plan: TonightPlan.Plan
 
+    /// Tonight in one slim row: when to be asleep and how much to aim for. The detail lives on Sleep.
     var body: some View {
-        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            HStack(spacing: NoopMetrics.gap) {
-                GlanceStatTile(icon: "moon.zzz.fill", label: String(localized: "Sleep need"),
-                               value: GlanceDuration.text(minutes: plan.needMin))
-                GlanceStatTile(icon: "bed.double.fill", label: String(localized: "Suggested bedtime"),
-                               value: plan.asleepBy.map { GlanceFormat.time(Int($0.timeIntervalSince1970)) })
+        if plan.wake == nil {
+            NavigationLink { SmartAlarmView() } label: {
+                GlanceLinkRow(title: String(localized: "Set your wake time to get a bedtime"), icon: "alarm")
             }
-            VStack(alignment: .leading, spacing: NoopMetrics.space2) {
-                Text(verbatim: needLine)
-                    .font(StrandFont.subhead)
-                    .foregroundStyle(StrandPalette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if plan.wake == nil {
-                    NavigationLink { SmartAlarmView() } label: {
-                        GlanceLinkRow(title: String(localized: "Set your wake time to get a bedtime"), icon: "alarm")
-                    }
-                    .buttonStyle(.plain)
-                } else if let wake = plan.wake {
-                    let time = GlanceFormat.time(Int(wake.timeIntervalSince1970))
-                    Text(verbatim: plan.wakeSource == .setting
-                         ? String(localized: "A suggestion for tonight: asleep by then gets your sleep need before your \(time) wake-up, from your wind-down setting.")
-                         : String(localized: "A suggestion for tonight: asleep by then gets your sleep need before your usual \(time) wake-up."))
-                        .font(StrandFont.caption)
-                        .foregroundStyle(StrandPalette.textTertiary)
-                    if plan.wakeSource == .usual {
-                        NavigationLink { SmartAlarmView() } label: {
-                            GlanceLinkRow(title: String(localized: "Set a wake time instead"), icon: "alarm")
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .padding(NoopMetrics.cardPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(NoopPanelSurface(cornerRadius: NoopMetrics.cardRadius))
-        }
-    }
-
-    private var needLine: String {
-        let base = GlanceDuration.text(minutes: plan.baseMin)
-        guard plan.makeUpMin > 0 else {
-            return String(localized: "Your usual need of \(base). No sleep debt to make up.")
-        }
-        return String(localized: "Your usual \(base), plus \(GlanceDuration.text(minutes: plan.makeUpMin)) to make up recent short nights.")
-    }
-}
-
-// MARK: - Sleep consistency
-
-/// How regular the wearer's sleep timing is, under Tonight: the Sleep tab's own figure (imported when
-/// present, else the bedtime-spread score) against their recent values. Opens the Sleep tab.
-struct GlanceSleepConsistencyRow: View {
-    let metric: SleepModel.Metric
-    /// True when the figure is WHOOP's own imported value rather than NOOP's bedtime-spread score.
-    var isImported = false
-
-    @State private var explained = false
-
-    var body: some View {
-        if let latest = metric.latest {
-            let status = GlanceStatus.usual(UsualRange.evaluate(value: latest, history: Array(metric.series.dropLast())))
+            .buttonStyle(.plain)
+        } else {
             NavigationLink(value: TabRoute.sleep) {
-                VStack(alignment: .leading, spacing: NoopMetrics.space2) {
-                    HStack {
-                        Label(String(localized: "Sleep Consistency"), systemImage: "calendar")
-                            .font(StrandFont.headline)
+                HStack(spacing: NoopMetrics.space3) {
+                    Image(systemName: "moon.zzz.fill")
+                        .foregroundStyle(StrandPalette.restColor)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: String(localized: "Tonight"))
+                            .font(StrandFont.subhead.weight(.semibold))
                             .foregroundStyle(StrandPalette.textPrimary)
-                        Spacer()
-                        Text(verbatim: "\(Int(latest.rounded()))%")
-                            .font(StrandFont.number(22))
-                            .foregroundStyle(StrandPalette.textPrimary)
-                        GlanceChevron()
+                        Text(verbatim: String(localized: "Sleep need") + " " + GlanceDuration.text(minutes: plan.needMin))
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textSecondary)
                     }
-                    GlanceStatusLine(status: status)
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(verbatim: plan.asleepBy.map { GlanceFormat.time(Int($0.timeIntervalSince1970)) } ?? "—")
+                            .font(StrandFont.number(20))
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text(verbatim: String(localized: "Suggested bedtime"))
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                    }
+                    GlanceChevron()
                 }
-                .padding(NoopMetrics.cardPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, NoopMetrics.cardPadding)
+                .padding(.vertical, NoopMetrics.space3)
                 .background(NoopPanelSurface(cornerRadius: NoopMetrics.cardRadius))
                 .contentShape(Rectangle())
             }
             .buttonStyle(LiquidPressStyle())
             .accessibilityElement(children: .combine)
-            let spread = Int((120 * (1 - latest / 100)).rounded())
-            let score = Int(latest.rounded())
-            DisclosureGroup(isExpanded: $explained) {
-                Group {
-                    if isImported {
-                        Text("100% means you go to bed at the same time every night; the lower it is, the more your bedtime moves around. This is WHOOP's own score from your import, so NOOP cannot break it down further. There are no official good or bad bands, so the line above only compares with your own usual.")
+        }
+    }
+}
+
+/// Last night on Today: how long, how well and how regular, then the night itself as a hypnogram with its
+/// clock times. Every figure is the Sleep tab's own (`SleepModel`, the shared efficiency resolver), so
+/// the two screens cannot disagree. Opens the Sleep tab.
+struct GlanceLastNightCard: View {
+    let model: SleepModel
+    /// A past day's own night, decoded by `SleepModel.night(endingOn:)`; nil shows last night.
+    var pastNight: Night? = nil
+    @EnvironmentObject private var repo: Repository
+
+    var body: some View {
+        let night = pastNight ?? model.night
+        let intervals = pastNight?.intervals ?? model.intervals
+        NavigationLink(value: TabRoute.sleep) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(verbatim: "\(night.onsetText) – \(night.wakeText)")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                    Spacer()
+                    GlanceChevron()
+                }
+                HStack(alignment: .top, spacing: NoopMetrics.space2) {
+                    figure(String(localized: "Asleep"), GlanceDuration.text(minutes: night.stages.asleep))
+                    figure(String(localized: "Efficiency"),
+                           night.efficiencyPct(todayEfficiency: pastNight == nil ? repo.today?.efficiency : nil)
+                               .map { "\(Int($0.rounded()))%" })
+                    if pastNight == nil {
+                        figure(String(localized: "Consistency"), model.consistency.latest.map { "\(Int($0.rounded()))%" })
                     } else {
-                        Text("100% means you go to bed at the same time every night; the lower it is, the more your bedtime moves around. NOOP scores it over your last 14 nights: a spread of about \(spread) minutes either side of your usual bedtime reads as \(score)%, and 2 hours reads as 0%. There are no official good or bad bands, so the line above only compares with your own usual.")
+                        // The consistency series holds values without days, so a past night shows its time in bed.
+                        figure(String(localized: "In bed"), GlanceDuration.text(minutes: night.timeInBed))
                     }
                 }
-                    .font(StrandFont.caption)
-                    .foregroundStyle(StrandPalette.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } label: {
-                Text("What does this number mean?")
-                    .font(StrandFont.subhead)
-                    .foregroundStyle(StrandPalette.textSecondary)
+                if intervals.count >= 2, pastNight != nil || !model.isStubNight {
+                    Hypnogram(intervals: intervals, height: 96, showsStageAxis: true, showsHover: false,
+                              nightStart: night.onsetDate, showsTimeAxis: true)
+                        .allowsHitTesting(false)
+                }
             }
-            .tint(StrandPalette.textSecondary)
-            .padding(.horizontal, NoopMetrics.cardPadding)
+            .padding(NoopMetrics.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(NoopPanelSurface(cornerRadius: NoopMetrics.cardRadius))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(LiquidPressStyle())
+    }
+
+    private func figure(_ label: String, _ value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: value ?? "—")
+                .font(StrandFont.number(22))
+                .foregroundStyle(value == nil ? StrandPalette.textTertiary : StrandPalette.textPrimary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(verbatim: label)
+                .font(StrandFont.caption)
+                .foregroundStyle(StrandPalette.textSecondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -210,7 +209,7 @@ struct GlanceChargeLinksCard: View {
             Image(systemName: higher ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
                 .foregroundStyle(higher ? StrandPalette.statusPositive : StrandPalette.statusWarning)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: e.behavior).font(StrandFont.body.weight(.semibold))
+                Text(verbatim: JournalCatalogStore.shown(e.behavior)).font(StrandFont.body.weight(.semibold))
                     .foregroundStyle(StrandPalette.textPrimary)
                 Text(verbatim: higher
                      ? String(localized: "Charge \(size) higher on days you logged it")

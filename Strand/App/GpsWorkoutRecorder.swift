@@ -150,6 +150,9 @@ struct RawFix: Equatable {
     let lon: Double
     let accuracyM: Double   // horizontal accuracy radius; < 0 from CoreLocation means "invalid"
     let tMs: Int64          // fix time, ms since epoch
+    /// Altitude in metres when CoreLocation has a valid vertical fix; only carried into the saved route
+    /// (climb per split), never used by the filter.
+    var altM: Double? = nil
 }
 
 /// Pure, stateful fix gate: drops low-accuracy fixes and physically-impossible jumps, returning the
@@ -211,6 +214,8 @@ struct WorkoutRoutePoint: Equatable, Codable {
     var lon: Double
     var accuracyM: Double
     var tMs: Int64
+    /// Altitude in metres when the source gave one (Apple Health routes do); nil for older points.
+    var altM: Double? = nil
 }
 
 /// The route persisted for one finished workout: an encoded polyline, its GPS distance, and (when
@@ -664,7 +669,7 @@ final class GpsWorkoutRecorder: NSObject, ObservableObject {
                 }
                 track.append(pt)
                 routePoints.append(WorkoutRoutePoint(lat: fix.lat, lon: fix.lon,
-                                                     accuracyM: fix.accuracyM, tMs: fix.tMs))
+                                                     accuracyM: fix.accuracyM, tMs: fix.tMs, altM: fix.altM))
                 changed = true
             }
         }
@@ -720,7 +725,8 @@ extension GpsWorkoutRecorder: @preconcurrency CLLocationManagerDelegate {
             RawFix(lat: $0.coordinate.latitude,
                    lon: $0.coordinate.longitude,
                    accuracyM: $0.horizontalAccuracy,
-                   tMs: Int64($0.timestamp.timeIntervalSince1970 * 1000))
+                   tMs: Int64($0.timestamp.timeIntervalSince1970 * 1000),
+                   altM: $0.verticalAccuracy >= 0 ? $0.altitude : nil)
         }
         ingest(fixes)
     }

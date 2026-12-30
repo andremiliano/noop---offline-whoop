@@ -1,4 +1,8 @@
 import SwiftUI
+import PhotosUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import StrandDesign
 import StrandAnalytics
 import WhoopStore
@@ -37,7 +41,20 @@ struct LiveWorkoutView: View {
     /// Guards the destructive End action behind a confirm (#517) — a stray tap on the compact exit
     /// control must not end the workout instantly with no way back.
     @State private var showEndConfirm = false
+    /// The workout just saved by End, asked "what did you train?" before the screen closes.
+    @State private var trainedRow: WorkoutRow?
     @State private var showDeleteConfirm = false
+    /// The sport picker for "Add": the next activity of a multisport session.
+    @State private var showAddActivity = false
+    /// The training clock (EMOM, intervals, countdown) with its strap buzzes.
+    @State private var showTimer = false
+    /// Scan: a photo of a written workout read into the timer (`WorkoutScan`), on the device.
+    @State private var scanItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
+    @State private var showCamera = false
+    @State private var scanning = false
+    @State private var scanNote: String?
+    @State private var scanProblem: String?
 
     private var zoneSet: HRZoneSet { model.profile.hrZoneSet }
     private var zone: Int { model.bpm.map { zoneSet.zoneNumber(forBPM: Double($0)) } ?? 0 }
@@ -47,6 +64,8 @@ struct LiveWorkoutView: View {
             VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
                 let cards: [AnyView] = [
                     AnyView(header),
+                    // The running training clock, when one is on: its own leaf, so its ticks redraw only it.
+                    AnyView(WorkoutTimerStrip(timer: model.workoutTimer) { showTimer = true }),
                     AnyView(timeBlock),
                     AnyView(heartRateBlock),
                     AnyView(effortGauge),
@@ -86,8 +105,10 @@ struct LiveWorkoutView: View {
             ScenicHeroBackground(domain: .effort)
                 .ignoresSafeArea()
         }
-        // If the workout ended elsewhere (process restart cleared it), close the screen.
-        .onChangeCompat(of: model.activeWorkout == nil) { gone in if gone { onClose() } }
+        // If the workout ended elsewhere (process restart cleared it), close the screen. Not when it ended
+        // HERE with the "what did you train" sheet up: End clears `activeWorkout` itself, and closing the
+        // screen then took the sheet with it a moment after it appeared. That sheet's dismissal closes.
+        .onChangeCompat(of: model.activeWorkout == nil) { gone in if gone && trainedRow == nil { onClose() } }
         // Arm the realtime HR stream while the in-exercise screen is up (#681). On a WHOOP 5/MG live HR
         // only flows while the puffin realtime stream is armed; previously only the Live tab armed it, so
         // starting a manual workout straight from Workouts (Live never opened) left `model.bpm == nil` —
@@ -112,15 +133,26 @@ struct LiveWorkoutView: View {
                isPresented: $showEndConfirm) {
             Button("Cancel", role: .cancel) { }
             Button("End", role: .destructive) {
+                model.workoutTimer.stop()
                 model.endWorkout()
-                onClose()
+                // A saved workout (a session under a minute is dropped) gets the tagging prompt first.
+                if let row = model.lastWorkout, Int(Date().timeIntervalSince1970) - row.endTs < 30 {
+                    trainedRow = row
+                } else {
+                    onClose()
+                }
             }
         } message: {
             Text("This stops recording and saves what's captured so far. It can't be resumed.")
         }
+        .sheet(isPresented: Binding(get: { trainedRow != nil }, set: { if !$0 { trainedRow = nil } }),
+               onDismiss: onClose) {
+            if let row = trainedRow { WorkoutTrainedSheet(row: row) }
+        }
         .confirmationDialog("Delete", isPresented: $showDeleteConfirm,
                             titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
+                model.workoutTimer.stop()
                 model.discardWorkout()
                 onClose()
             }
@@ -129,6 +161,7 @@ struct LiveWorkoutView: View {
     }
 
     private var header: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.space3) {
         HStack(alignment: .center) {
             HStack(spacing: NoopMetrics.space1) {
                 Circle()
@@ -146,10 +179,118 @@ struct LiveWorkoutView: View {
             .padding(.vertical, NoopMetrics.space1)
             .background(NoopPanelSurface(tint: StrandPalette.metricRose, cornerRadius: 14))
             .clipShape(Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text("Recording workout"))
             Spacer(minLength: 0)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("Recording workout"))
+        // The session's tools on their own row of equal buttons: beside the recording pill, three of them
+        // did not fit a phone's width.
+        HStack(spacing: NoopMetrics.space2) {
+            Menu {
+                #if os(iOS)
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button { showCamera = true } label: { Label("Take photo", systemImage: "camera") }
+                }
+                #endif
+                Button { showPhotoPicker = true } label: { Label("Choose photo", systemImage: "photo") }
+            } label: {
+                Group {
+                    if scanning { ProgressView().controlSize(.small) }
+                    else { Label("Scan", systemImage: "text.viewfinder") }
+                }
+                .font(StrandFont.subhead.weight(.semibold))
+                .foregroundStyle(StrandPalette.textPrimary)
+                .padding(.horizontal, NoopMetrics.space3)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(NoopPanelSurface(cornerRadius: 18))
+                .clipShape(Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(LiquidPressStyle())
+            .disabled(scanning)
+            .accessibilityLabel(Text("Scan a workout"))
+            .accessibilityHint(Text("Reads a photo of a workout into the timer"))
+            headerPill(String(localized: "Timer"), systemImage: "timer") { scanNote = nil; showTimer = true }
+                .accessibilityHint(Text("A clock that buzzes the strap at each change"))
+            // Multisport: the next activity. Up here rather than in the bottom bar, whose three controls
+            // and clock already fill a small phone's width.
+            headerPill(String(localized: "Add"), systemImage: "plus") { showAddActivity = true }
+            .accessibilityLabel(Text("Add an activity"))
+            .accessibilityHint(Text("Saves this part as its own workout and starts the next activity"))
+        }
+        }
+        .sheet(isPresented: $showTimer) {
+            WorkoutTimerSheet(timer: model.workoutTimer, note: scanNote)
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $scanItem, matching: .images)
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraCapture { data in showCamera = false; if let data { scan { data } } }
+                .ignoresSafeArea()
+        }
+        #endif
+        .onChangeCompat(of: scanItem) { item in
+            guard let item else { return }
+            scanItem = nil
+            scan { try? await item.loadTransferable(type: Data.self) }
+        }
+        .alert(Text("Scan"), isPresented: Binding(get: { scanProblem != nil }, set: { if !$0 { scanProblem = nil } })) {
+            Button("OK", role: .cancel) { scanProblem = nil }
+        } message: {
+            Text(verbatim: scanProblem ?? "")
+        }
+        .workoutSelectionCover(isPresented: $showAddActivity) {
+            StartWorkoutSheet(title: String(localized: "Add an activity"),
+                              subtitle: String(localized: "What you've done so far saves as its own workout, and the next one starts now."),
+                              onStart: { model.switchWorkout(to: $0) })
+        }
+    }
+
+    /// Read the chosen photo into the timer and open it for checking. Never starts it, and never replaces a
+    /// timer that is already running.
+    private func scan(_ load: @escaping () async -> Data?) {
+        guard !model.workoutTimer.isActive else {
+            scanProblem = String(localized: "A timer is running. Stop it first, then scan the next workout.")
+            return
+        }
+        scanning = true
+        Task {
+            var result = WorkoutScan.Outcome.noText
+            if let data = await load() {
+                result = await WorkoutScan.timer(fromImage: data)
+            }
+            await MainActor.run {
+                scanning = false
+                switch result {
+                case .timer(let config, let source):
+                    model.workoutTimer.save(config)
+                    scanNote = source == .reader
+                        ? String(localized: "Read from your photo. Check it, then start.")
+                        : String(localized: "Set up by the on-device model from your photo. Check it carefully, then start.")
+                    showTimer = true
+                case .noText:
+                    scanProblem = String(localized: "No text found in that photo. Try a clearer or closer picture.")
+                case .notUnderstood:
+                    scanProblem = OnDeviceAI.isAvailable
+                        ? String(localized: "Couldn't find a timed workout in that photo. Set the timer by hand.")
+                        : String(localized: "Couldn't find a timed workout in that photo. Turning on Apple Intelligence lets the on-device model try formats the reader doesn't know.")
+                }
+            }
+        }
+    }
+
+    private func headerPill(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(StrandFont.subhead.weight(.semibold))
+                .foregroundStyle(StrandPalette.textPrimary)
+                .padding(.horizontal, NoopMetrics.space3)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(NoopPanelSurface(cornerRadius: 18))
+                .clipShape(Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(LiquidPressStyle())
     }
 
     /// Centered elapsed-time stack — same TimelineView source as before; card chrome removed so
@@ -618,3 +759,34 @@ private struct DistancePaceRowIfPresent: View {
         Rectangle().fill(StrandPalette.hairline).frame(width: 1, height: 48)
     }
 }
+
+#if os(iOS)
+/// The system camera, for Scan: one still, handed back as JPEG data (nil when cancelled). Nothing is saved
+/// to the photo library.
+struct CameraCapture: UIViewControllerRepresentable {
+    let done: (Data?) -> Void
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let done: (Data?) -> Void
+        init(done: @escaping (Data?) -> Void) { self.done = done }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            done((info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 0.9))
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { done(nil) }
+    }
+}
+#endif
