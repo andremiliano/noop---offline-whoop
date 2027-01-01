@@ -145,25 +145,31 @@ struct BodyAgeFactors: View {
         let icon: String
         let title: String
         let value: String?
+        /// The newest night's own reading, so a weekly value is not mistaken for today's.
+        var latest: String? = nil
         let lnHazard: Double
     }
 
     private var factorRows: [Factor] {
         let inputs = VitalityBreakdown.inputs(days: repo.days, age: profile.age)
+        let night = VitalityBreakdown.latestNight(repo.days)
         return VitalityEngine.contributions(inputs).map { c in
             switch c.key {
             case "rhr":
                 return Factor(id: c.key, icon: "heart.fill", title: VitalityBreakdown.label(c.key),
-                              value: inputs.restingHR.map { "\(Int($0.rounded())) bpm" }, lnHazard: c.lnHazard)
+                              value: inputs.restingHR.map { "\(Int($0.rounded())) bpm" },
+                              latest: night?.restingHr.map { "\($0) bpm" }, lnHazard: c.lnHazard)
             case "sleep":
                 return Factor(id: c.key, icon: "bed.double.fill", title: VitalityBreakdown.label(c.key),
-                              value: inputs.sleepHours.map { GlanceDuration.text(minutes: $0 * 60) }, lnHazard: c.lnHazard)
+                              value: inputs.sleepHours.map { GlanceDuration.text(minutes: $0 * 60) },
+                              latest: night?.totalSleepMin.map { GlanceDuration.text(minutes: $0) }, lnHazard: c.lnHazard)
             case "consistency":
                 return Factor(id: c.key, icon: "clock.fill", title: VitalityBreakdown.label(c.key),
                               value: inputs.sleepConsistency.map { "\(Int(($0 * 100).rounded()))%" }, lnHazard: c.lnHazard)
             case "hrv":
                 return Factor(id: c.key, icon: "waveform.path.ecg", title: VitalityBreakdown.label(c.key),
-                              value: inputs.rmssd.map { "\(Int($0.rounded())) ms" }, lnHazard: c.lnHazard)
+                              value: inputs.rmssd.map { "\(Int($0.rounded())) ms" },
+                              latest: night?.avgHrv.map { "\(Int($0.rounded())) ms" }, lnHazard: c.lnHazard)
             case "steps":
                 return Factor(id: c.key, icon: "figure.walk", title: VitalityBreakdown.label(c.key),
                               value: inputs.steps.map { Self.stepsText($0) }, lnHazard: c.lnHazard)
@@ -180,11 +186,19 @@ struct BodyAgeFactors: View {
         if !rows.isEmpty {
             let largest = max(rows.map { abs($0.lnHazard) }.max() ?? 0, 1e-6)
             VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-                Text("What's shaping it").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+                VStack(alignment: .leading, spacing: NoopMetrics.space1) {
+                    Text("What's shaping it").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+                    if let span = VitalityBreakdown.spanText(repo.days) {
+                        Text("Your typical values for \(span)")
+                            .font(StrandFont.subhead)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 ForEach(rows) { f in
                     factorRow(f, share: abs(f.lnHazard) / largest)
                 }
-                Text("From your last 7 days. Bars compare the factors with each other.")
+                Text("Today's steps count once the day is over. Bars compare the factors with each other.")
                     .font(StrandFont.caption)
                     .foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -200,7 +214,14 @@ struct BodyAgeFactors: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: NoopMetrics.space2) {
                 Image(systemName: f.icon).foregroundStyle(StrandPalette.textSecondary).frame(width: 20)
-                Text(verbatim: f.title).font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: f.title).font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
+                    if let latest = f.latest {
+                        Text("Latest night: \(latest)")
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                    }
+                }
                 Spacer()
                 if let v = f.value {
                     Text(verbatim: v).font(StrandFont.bodyNumber).foregroundStyle(StrandPalette.textSecondary)

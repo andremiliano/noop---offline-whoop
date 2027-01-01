@@ -50,7 +50,7 @@ struct GlanceBodyAgeCard: View {
                 Text(verbatim: BodyAgeText.delta(yrs: Int(abs(delta).rounded()), younger: delta >= 0))
                     .font(StrandFont.headline)
                     .foregroundStyle(tint)
-                Text("An estimate from your heart rate, sleep and activity.")
+                Text("An estimate from your last 7 days, not just today.")
                     .font(StrandFont.caption)
                     .foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)

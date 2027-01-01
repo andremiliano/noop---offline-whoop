@@ -401,7 +401,40 @@ final class AnalyticsEngineTests: XCTestCase {
             tstSeconds: 4 * 3600, inBedSeconds: 5 * 3600, efficiency: 0.8,
             restorativeSeconds: 1 * 3600, needHours: 8.0, consistency: 0.5)
         XCTAssertEqual(withNil, withHalf, accuracy: 1e-9)
-        XCTAssertEqual(withNil, 56.0, accuracy: 1e-9)
+        XCTAssertEqual(withNil, 40.5, accuracy: 1e-9)
+    }
+
+    /// Quality earns credit only for the hours slept, so a short night cannot score like a good one.
+    func testRestCompositeShortNightsScoreLowAndFullNightsAreUnchanged() {
+        func rest(_ hours: Double) -> Double {
+            AnalyticsEngine.Rest.composite(tstSeconds: hours * 3600, inBedSeconds: hours * 3600 / 0.95,
+                                           efficiency: 0.95, restorativeSeconds: hours * 1800,
+                                           needHours: 8, consistency: nil)
+        }
+        for (hours, expected) in [(4.0, 47.0), (5, 58.75), (6, 70.5), (7, 82.25), (8, 94), (9, 94)] {
+            XCTAssertEqual(rest(hours), expected, accuracy: 0.01, "\(hours) h")
+        }
+    }
+
+    /// Charge's sleep term is centred on Rest's scale: the stricter Rest moves Charge by no more than 3 points.
+    func testStricterRestLeavesChargeWhereItWas() throws {
+        let b = RecoveryScorer.DriverBaseline(mean: 60, spread: 10)
+        func charge(_ z: Double) throws -> Double {
+            try XCTUnwrap(RecoveryScorer.recovery(
+                hrv: 55, rhr: 60, resp: nil, hrvBaseline: b, rhrBaseline: b, respBaseline: nil,
+                sleepPerf: RecoveryScorer.sleepPerfCenter + z * RecoveryScorer.sleepPerfScale, skinTempDev: 0))
+        }
+        for hours in stride(from: 4.0, through: 8, by: 0.5) {
+            for (eff, restorative) in [(0.95, 0.5), (0.85, 0.35)] {
+                let quality = 0.2 * eff + 0.2 * restorative / 0.5 + 0.05
+                let old = (0.5 * hours / 8 + quality - 0.85) / 0.12
+                let rest = AnalyticsEngine.Rest.composite(
+                    tstSeconds: hours * 3600, inBedSeconds: hours * 3600 / eff, efficiency: eff,
+                    restorativeSeconds: hours * 3600 * restorative, needHours: 8, consistency: nil) / 100
+                let new = (rest - RecoveryScorer.sleepPerfCenter) / RecoveryScorer.sleepPerfScale
+                XCTAssertEqual(try charge(new), try charge(old), accuracy: 3, "\(hours) h")
+            }
+        }
     }
 
     func testAnalyzeDayPopulatesRestAndConfidence() {

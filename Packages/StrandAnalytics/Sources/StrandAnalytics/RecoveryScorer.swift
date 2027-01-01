@@ -90,10 +90,13 @@ public enum RecoveryScorer {
     public static let bandRedMax: Double = 34.0
     public static let bandYellowMax: Double = 67.0
 
-    /// Sleep-performance center ("good night" at ~85% efficiency).
-    public static let sleepPerfCenter: Double = 0.85
+    /// Sleep-performance center: the Rest of a good night of about 6.5 h. Center and scale follow Rest's own
+    /// scale. They were 0.85 / 0.12 while Rest paid sleep quality in full on a short night; these values give
+    /// the same z for the same night, so Charge did not move when Rest became stricter. The Kotlin twin keeps
+    /// both old halves.
+    public static let sleepPerfCenter: Double = 0.77
     /// Sleep-performance scale (±2 z spans the normal range).
-    public static let sleepPerfScale: Double = 0.12
+    public static let sleepPerfScale: Double = 0.225
 
     // MARK: - Parasympathetic-saturation guard (Charge): DETECTED AND LOGGED, NOT APPLIED
     //

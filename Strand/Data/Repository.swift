@@ -244,6 +244,9 @@ final class Repository: ObservableObject {
     /// Bumped whenever an automatic workout is added, changed or removed, so its banner and badge follow.
     @Published private(set) var suggestionRevision = 0
     func noteAutoWorkoutsChanged() { suggestionRevision += 1 }
+    /// Bumped by every workout saved or deleted here. `refreshSeq` moves only when a day's totals change, which
+    /// renaming a workout never does, so Today kept showing the old name.
+    @Published private(set) var workoutRevision = 0
     /// The automatic workout waiting for a look, ready before its banner is drawn: a view with nothing to show
     /// yet never starts a load of its own.
     @Published private(set) var waitingAutoWorkout: AutoWorkoutEntry?
@@ -3058,6 +3061,7 @@ final class Repository: ObservableObject {
     ///    history is never touched.
     func saveManualWorkout(_ row: WorkoutRow, replacing old: WorkoutRow? = nil) async {
         guard let store = await ensureStore() else { return }
+        defer { workoutRevision += 1 }
         // An automatic workout stays automatic when its time is edited.
         if let old { AutoWorkoutLog.moveMark(from: old.startTs, to: row.startTs) }
         if let old, WorkoutSource.classify(old.source) == .detected {
@@ -3135,6 +3139,7 @@ final class Repository: ObservableObject {
     /// gets a durable dismissal marker; everything else the screen can delete (manual) lives under the
     /// active strap id.
     func deleteWorkout(_ row: WorkoutRow) async {
+        defer { workoutRevision += 1 }
         if WorkoutSource.classify(row.source) == .detected { await dismissDetected(row); return }
         guard let store = await ensureStore() else { return }
         // Sweep every STRAP namespace, not just the active one. A manual row banked under a retained

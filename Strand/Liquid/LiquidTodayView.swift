@@ -557,6 +557,15 @@ struct LiquidTodayView: View {
         #if os(iOS)
         // Scroll-to-top on an at-root Today re-tap (#198 follow-up); iOS-only — the tab shell is the only driver.
         // Today's moving figures: only while today is shown and the app is in front; cancelled otherwise.
+        // A renamed, added or removed workout changes no daily total, so the full load above never sees it.
+        .task(id: repo.workoutRevision) {
+            guard repo.workoutRevision > 0 else { return }
+            let rows = await repo.workoutRows()
+            // The window is read after the wait: the full load may have moved it to another day meanwhile.
+            guard !Task.isCancelled, let window = cachedEffortWindow else { return }
+            let end = selectedDayOffset == 0 ? Int(Date().timeIntervalSince1970) : window.to + 1
+            workouts = rows.filter { $0.startTs >= window.from && $0.startTs < end }
+        }
         .task(id: selectedDayOffset == 0 && scenePhase == .active) {
             guard selectedDayOffset == 0, scenePhase == .active else { return }
             while !Task.isCancelled {

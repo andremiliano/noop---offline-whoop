@@ -86,12 +86,6 @@ extension Repository {
         return open.last { e in rows.contains { $0.source == "manual" && $0.startTs == e.start && $0.sport == e.sport } }
     }
 
-    func keepAutoWorkout(start: Int) {
-        AutoWorkoutLog.update(start: start) { $0.reviewed = true }
-        noteAutoWorkoutsChanged()
-        Task { await loadWaitingAutoWorkout() }
-    }
-
     /// The wearer edited or merged the row themselves: their times and notes are final, and no scan moves them.
     func noteAutoWorkoutEdited(start: Int, sport: String) {
         guard AutoWorkoutLog.load().contains(where: { $0.start == start && !$0.removed }) else { return }

@@ -193,7 +193,7 @@ final class RecoveryScorerTraceTests: XCTestCase {
             hrv: 62, rhr: 51, resp: 15,
             hrvBaseline: baseline(mean: 50, sigma: 6), rhrBaseline: baseline(mean: 55, sigma: 3),
             respBaseline: baseline(mean: 16, sigma: 2),
-            sleepPerf: 0.9, skinTempDev: 0.004)
+            sleepPerf: 0.86375, skinTempDev: 0.004)   // the Kotlin twin's 0.9, on this platform's Rest scale
         XCTAssertEqual(lines, [
             "charge baseline hrv mean=50.0 spread=4.79 nValid=14 status=trusted",
             "charge baseline rhr mean=55.0 spread=2.39 nValid=14 status=trusted",
@@ -201,7 +201,7 @@ final class RecoveryScorerTraceTests: XCTestCase {
             "charge term hrv z=2.0 w=0.55 (higher HRV is better)",
             "charge term rhr z=1.33 w=0.2 (lower RHR is better)",
             "charge term resp z=0.5 w=0.05 (lower resp is better)",
-            "charge term sleepPerf z=0.42 w=0.15 (rest=0.9 center=0.85)",
+            "charge term sleepPerf z=0.42 w=0.15 (rest=0.86 center=0.77)",
             "charge term skinTempDev z=-0.0 w=0.05 (dev=0.0C penalty=-|dev|/1.0)",
             "charge nilTerm dropped=[] (each dropped term renormalizes the remaining weights)",
             "charge renorm totalWeight=1.0 compositeZ=1.45 (z = sum(z*w)/sum(w))",

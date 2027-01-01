@@ -338,7 +338,7 @@ final class RecoveryScorerTests: XCTestCase {
         let scored = RecoveryScorer.recovery(
             hrv: 50, rhr: 60, resp: nil,
             hrvBaseline: hrvB, rhrBaseline: nil, respBaseline: nil,
-            sleepPerf: 0.85)
+            sleepPerf: RecoveryScorer.sleepPerfCenter)
         XCTAssertEqual(scored!, 57.932425214874954, accuracy: 1e-12)
     }
 }

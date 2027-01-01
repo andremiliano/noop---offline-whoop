@@ -1344,6 +1344,24 @@ enum VitalityBreakdown {
             steps: mean(steps))
     }
 
+    /// The newest night `inputs` counts, so a screen can set last night beside the week's typical value.
+    static func latestNight(_ days: [DailyMetric]) -> DailyMetric? {
+        week(days).last { ($0.totalSleepMin ?? 0) > 0 }
+    }
+
+    /// The dates `inputs` covers, "26 Dec – 1 Jan" in the app's language; nil without a night.
+    static func spanText(_ days: [DailyMetric]) -> String? {
+        let parse = DateFormatter()
+        parse.locale = Locale(identifier: "en_US_POSIX")
+        parse.dateFormat = "yyyy-MM-dd"
+        guard let first = week(days).first.flatMap({ parse.date(from: $0.day) }),
+              let last = latestNight(days).flatMap({ parse.date(from: $0.day) }), first <= last else { return nil }
+        let f = DateIntervalFormatter()
+        f.locale = AppLanguage.activeLocale
+        f.dateTemplate = "dMMM"
+        return f.string(from: first, to: last)
+    }
+
     /// Nights of sleep a Body Age needs before it is written, the same as Fitness Age asks for.
     static let minNights = 4
 

@@ -1298,10 +1298,13 @@ public enum AnalyticsEngine {
                 : 0.0
             let consistencyScore = clamp01(consistency ?? neutralConsistency)
 
-            let weighted = wDuration * durationScore
-                + wEfficiency * efficiencyScore
+            // The quality terms are shares of the time asleep, so they earn credit only for the hours slept:
+            // paid in full, they lifted a good-quality 4 h night to 69. A full night is unchanged.
+            // The Kotlin twin (`RestScorer`) still pays them in full.
+            let quality = wEfficiency * efficiencyScore
                 + wRestorative * restorativeScore
                 + wConsistency * consistencyScore
+            let weighted = durationScore * (wDuration + quality)
             // weighted is in [0,1] (weights sum to 1). Scale to [0,100] and round to 2dp.
             return (weighted * 10000.0).rounded() / 100.0
         }

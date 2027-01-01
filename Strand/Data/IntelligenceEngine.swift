@@ -704,6 +704,30 @@ final class IntelligenceEngine: ObservableObject {
         }
     }
 
+    static let restRescoreFlagKey = "intelligence.restRescore.v1.done"
+
+    /// One-shot: restates NOOP's own stored Rest on the current formula, from each night's saved totals. A normal
+    /// pass reaches back 21 days, so the chart would otherwise step where the formula changed. Only days that
+    /// already hold a computed Rest are rewritten; imported WHOOP scores sit under other ids and are not read.
+    func runRestRescoreIfNeeded() async {
+        guard !UserDefaults.standard.bool(forKey: Self.restRescoreFlagKey), let store = await repo.storeHandle() else { return }
+        do {
+            for id in repo.computedReadIds {
+                let stored = try await store.metricSeries(deviceId: id, key: "sleep_performance", from: "0000-00-00", to: "9999-99-99")
+                let days = Set(stored.map(\.day))
+                let points = try await store.dailyMetrics(deviceId: id, from: "0000-00-00", to: "9999-99-99")
+                    .filter { days.contains($0.day) }
+                    .compactMap { d in
+                        AnalyticsEngine.Rest.composite(daily: d).map { MetricPoint(day: d.day, key: "sleep_performance", value: $0) }
+                    }
+                if !points.isEmpty { _ = try await store.upsertMetricSeries(points, deviceId: id) }
+            }
+            UserDefaults.standard.set(true, forKey: Self.restRescoreFlagKey)
+        } catch {
+            diagnosticSink?("rest re-score failed; it runs again at the next launch", nil)
+        }
+    }
+
     /// UserDefaults flag guarding the one-shot #547 implausible-timestamp DB heal (below). Set once the
     /// heal completes so it never re-runs.
     static let timestampHealFlagKey = "intelligence.timestampHeal.v547.done"

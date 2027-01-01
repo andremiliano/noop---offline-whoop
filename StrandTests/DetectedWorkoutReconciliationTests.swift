@@ -103,7 +103,9 @@ final class DetectedWorkoutReconciliationTests: XCTestCase {
             var waiting = await repo.pendingAutoWorkout()
             XCTAssertEqual(waiting, entry)
 
+            let before = repo.workoutRevision
             await repo.setAutoWorkoutType(start: entry.start, sport: "Rowing")
+            XCTAssertGreaterThan(repo.workoutRevision, before, "Today reloads its workouts on this")
             rows = await repo.workoutRows(days: 1)
             XCTAssertEqual(rows.map(\.sport), ["Rowing"], "renamed, not copied")
             XCTAssertEqual(rows.first?.avgHr, 150)

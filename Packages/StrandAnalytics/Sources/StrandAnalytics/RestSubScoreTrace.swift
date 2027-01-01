@@ -129,6 +129,7 @@ extension AnalyticsEngine.Rest {
 
         return "rest composite=\(r2(composite)) "
             + "dur=\(r2(durationScore))*wDur=\(wDuration) "
+            + "qualityScale=\(r2(durationScore)) "
             + "eff=\(r2(efficiencyScore))*wEff=\(wEfficiency) "
             + "restor=\(r2(restorativeScore))*wRestor=\(wRestorative) deepFactor=\(r2(deepFactor)) "
             + "consist=\(r2(consistencyScore))*wConsist=\(wConsistency) "

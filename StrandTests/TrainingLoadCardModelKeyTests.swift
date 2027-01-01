@@ -90,6 +90,11 @@ final class TrainingLoadCardModelKeyTests: XCTestCase {
         let rows = [night("2026-01-01", steps: 1_000), night("2026-01-10", steps: 8_000), night("2026-01-12", steps: 300)]
         XCTAssertEqual(VitalityBreakdown.week(rows).map(\.day), ["2026-01-10", "2026-01-12"])
         XCTAssertEqual(VitalityBreakdown.inputs(days: rows, age: 30, today: "2026-01-12").steps, 8_000)
+        // The card names the newest night and the dates it covers, never a day outside the week.
+        XCTAssertEqual(VitalityBreakdown.latestNight(rows)?.day, "2026-01-12")
+        let span = VitalityBreakdown.spanText(rows) ?? ""
+        XCTAssertTrue(span.contains("10") && span.contains("12"), span)
+        XCTAssertNil(VitalityBreakdown.spanText([]))
         XCTAssertEqual(rows[0].efficiencyPct ?? 0, 90, accuracy: 0.001)
     }
 
