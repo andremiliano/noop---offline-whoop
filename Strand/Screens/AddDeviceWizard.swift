@@ -1535,6 +1535,7 @@ struct AddDeviceWizard: View {
 /// surfaces straps in `discoveredWhoops`. Pure UI — selection + scan lifecycle live in the wizard.
 private struct WhoopPickList: View {
     @ObservedObject var ble: BLEManager
+    @EnvironmentObject private var live: LiveState
     let onSelect: ((uuid: String, name: String, rssi: Int)) -> Void
     let onRescan: () -> Void
 
@@ -1554,6 +1555,8 @@ private struct WhoopPickList: View {
                 }
             }
         }
+        // A scan asked for while Bluetooth was off never started, so start it once Bluetooth is back.
+        .onChangeCompat(of: live.radioProblem) { if $0 == nil { onRescan() } }
     }
 }
 
@@ -1696,9 +1699,11 @@ private struct OuraPickList: View {
 // MARK: - Shared pick-step pieces
 
 private struct ScanStatusBar: View {
+    @EnvironmentObject private var live: LiveState
     let searching: Bool
     let onRescan: () -> Void
     var body: some View {
+        let searching = searching && live.radioProblem == nil
         HStack(spacing: 8) {
             StatePill(searching ? "Searching…" : "Idle",
                       tone: searching ? .accent : .neutral,
@@ -1712,12 +1717,38 @@ private struct ScanStatusBar: View {
     }
 }
 
+/// Why nothing can be found or paired, in the words the Bluetooth layer already uses.
+struct PairingProblemCard: View {
+    let message: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(StrandPalette.statusWarning)
+                .accessibilityHidden(true)
+            // The message is plain English at its source (it also goes to the log), so look it up here.
+            Text(verbatim: Bundle.main.localizedString(forKey: message, value: message, table: nil))
+                .font(StrandFont.subhead)
+                .foregroundStyle(StrandPalette.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .frostedCardSurface(cornerRadius: 14)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct SearchingCard: View {
+    @EnvironmentObject private var live: LiveState
     /// A6 , honest phase copy. WHOOP scans add the single-link reminder under the generic line, since a
     /// stuck scan there is almost always the official app still holding the band. Defaults off so the HR /
     /// FTMS / Huami / Oura pick lists keep their existing copy unchanged.
     var whoopHint: Bool = false
     var body: some View {
+        if let problem = live.radioProblem { PairingProblemCard(message: problem) } else { searching }
+    }
+
+    private var searching: some View {
         VStack(alignment: .leading, spacing: 10) {
             ProgressView().tint(StrandPalette.accent)
             Text("Searching…")

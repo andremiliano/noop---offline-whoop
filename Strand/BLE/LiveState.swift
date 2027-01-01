@@ -566,6 +566,11 @@ public final class LiveState: ObservableObject {
     /// anyway, so persisting a stale error across launches would outlive its relevance.
     @Published public var lastSyncError: String? = nil
 
+    /// Why Bluetooth itself can't be used right now (off, not allowed, unsupported), or nil. The same text as
+    /// `lastSyncError` in that case, kept apart because that one also carries sync errors: a pairing screen
+    /// needs to know that searching is pointless, not that an old sync stalled.
+    @Published public var radioProblem: String? = nil
+
     /// True while a historical offload session is running, so screens can say "Syncing strap
     /// history…" instead of presenting half-loaded data as final (#77).
     @Published public var backfilling = false

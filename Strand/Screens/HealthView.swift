@@ -1439,8 +1439,16 @@ private struct VitalsSection: View {
                     // filled to the metric's fraction, with the value counting up beside it and the same
                     // banding caption + sparkline the classic tile carried. Every binding + accessibility
                     // label is preserved — this is the liquid restyle of the flat StatTile.
-                    LiquidVitalTile(reading: v)
-                        .staggeredAppear(index: idx)
+                    // Raw SpO₂ is a sensor count with nothing to explain, so it has no page to open.
+                    Group {
+                        if GlanceVitalInputs.showsOnGlance(v) {
+                            NavigationLink { GlanceVitalPage(key: v.key) } label: { LiquidVitalTile(reading: v) }
+                                .buttonStyle(LiquidPressStyle())
+                        } else {
+                            LiquidVitalTile(reading: v)
+                        }
+                    }
+                    .staggeredAppear(index: idx)
                 }
             }
             Text("Once NOOP has 14 nights of history, in-range compares each vital to your own baseline (approximate, not medical advice); until then, typical adult ranges apply.")
@@ -1513,7 +1521,8 @@ private struct LiquidVitalTile: View {
                 }
                 #endif
                 Text(reading.stateCaption)
-                    .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary).lineLimit(1)
+                    .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
             }
         }

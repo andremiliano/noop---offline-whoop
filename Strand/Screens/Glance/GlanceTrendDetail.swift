@@ -287,9 +287,7 @@ struct GlanceTrendSections: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { g in setSelection(g.location.x) }
-                    .onEnded { _ in setSelection(nil) })
+                .chartTouchScrub(Binding(get: { selectedX }, set: { setSelection($0) }))
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let p): setSelection(p.x)

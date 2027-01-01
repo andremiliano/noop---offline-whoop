@@ -129,6 +129,8 @@ struct WorkoutsView: View {
     /// `selected` holds the natural keys ("startTs|sport") of the chosen rows. Only MANUAL / DETECTED rows
     /// are selectable (imported history is read-only and can never be merged or bulk-deleted).
     @State private var selectionMode = false
+    /// Sessions waiting on the delete confirmation; empty when none is up.
+    @State private var pendingDelete: [WorkoutRow] = []
     @State private var selected: Set<String> = []
     /// When every selected row is a bare detected bout, the merge has no sport to keep — this drives a
     /// small confirm sheet asking the user to name the merged session.
@@ -300,6 +302,18 @@ struct WorkoutsView: View {
         // #459 / PERF: the "Start Workout" button, its active-session sheet and the sport-picker cover all
         // moved to `WorkoutStartControl`, which owns `AppModel` itself — see the comment on this screen's
         // `profile`/`intelligence` properties above for why `model` can't live here.
+        // An alert, not a confirmationDialog: iOS 26 draws the latter as a popover with no visible Cancel.
+        .alert(
+            pendingDelete.count > 1 ? String(localized: "Delete \(pendingDelete.count) workouts?")
+                : String(localized: "Delete this workout?"),
+            isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
+            presenting: pendingDelete
+        ) { rows in
+            Button("Delete", role: .destructive) { delete(rows) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This can't be undone.")
+        }
         // #64: name the merged session when every selected row is a bare detected bout (there's no sport
         // to inherit). Reuses the "Start a workout" named-sport picker.
         .workoutSelectionCover(item: $mergeSportPrompt) { target in
@@ -479,11 +493,15 @@ struct WorkoutsView: View {
         Task { await repo.dismissDetected(row); await reload() }
     }
 
-    private func delete(_ row: WorkoutRow) {
-        // #524: also drop any on-device GPS route stored under this session's natural key, so deleting a
+    /// Delete the confirmed sessions, one or many, and leave selection mode.
+    private func delete(_ rows: [WorkoutRow]) {
+        // #524: also drop any on-device GPS route stored under a session's natural key, so deleting a
         // workout doesn't leave its route orphaned in the RouteStore side-store.
-        RouteStore.remove(startTs: row.startTs, sport: row.sport)
-        Task { await repo.deleteWorkout(row); await reload() }
+        for row in rows where WorkoutSource.classify(row.source) == .manual {
+            RouteStore.remove(startTs: row.startTs, sport: row.sport)
+        }
+        selectionMode = false; selected.removeAll()
+        Task { await repo.bulkDeleteWorkouts(rows); await reload() }
     }
 
     /// Common sports offered when re-labelling a detected bout (keeps the menu short and honest —
@@ -1297,9 +1315,7 @@ struct WorkoutsView: View {
             .foregroundStyle(canMerge ? StrandPalette.effortColor : StrandPalette.textTertiary)
 
             Button(role: .destructive) {
-                let toDelete = chosen
-                selectionMode = false; selected.removeAll()
-                Task { await repo.bulkDeleteWorkouts(toDelete); await reload() }
+                pendingDelete = chosen
             } label: {
                 Label(String(localized: "Delete (\(chosen.count))"), systemImage: "trash")
                     .font(StrandFont.subhead)
@@ -1657,7 +1673,7 @@ struct WorkoutsView: View {
             }
             Button("Edit…") { editWorkout(row) }
             Divider()
-            Button("Delete", role: .destructive) { delete(row) }
+            Button("Delete", role: .destructive) { pendingDelete = [row] }
         case .whoop, .apple, .lifting, .activityFile:
             // Imported history is read-only; offer a copy-to-manual edit path that doesn't touch it.
             Button("Duplicate as manual…") { editWorkout(asManualCopy(row), isCopy: true) }

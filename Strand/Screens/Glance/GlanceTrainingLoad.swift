@@ -195,9 +195,7 @@ struct GlanceTrainingLoadCard: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { g in scrub(g.location.x, rows, plot, proxy) }
-                    .onEnded { _ in scrub(nil, rows, plot, proxy) })
+                .chartTouchScrub(Binding(get: { selectedX }, set: { scrub($0, rows, plot, proxy) }))
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let p): scrub(p.x, rows, plot, proxy)

@@ -143,7 +143,7 @@ struct LiveWorkoutView: View {
                 }
             }
         } message: {
-            Text("This stops recording and saves what's captured so far. It can't be resumed.")
+            Text("This stops recording and saves what's captured so far. It can't be resumed. A workout under a minute isn't saved.")
         }
         .sheet(isPresented: Binding(get: { trainedRow != nil }, set: { if !$0 { trainedRow = nil } }),
                onDismiss: onClose) {
@@ -182,6 +182,17 @@ struct LiveWorkoutView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(Text("Recording workout"))
             Spacer(minLength: 0)
+            // Leaves the screen only; the session lives in AppModel and keeps recording.
+            Button(action: onClose) {
+                Image(systemName: "chevron.down")
+                    .font(StrandFont.headline)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(LiquidPressStyle())
+            .accessibilityLabel(Text("Minimise"))
+            .accessibilityHint(Text("The workout keeps recording"))
         }
         // The session's tools on their own row of equal buttons: beside the recording pill, three of them
         // did not fit a phone's width.
@@ -486,7 +497,14 @@ struct LiveWorkoutView: View {
     /// It used to justify itself as keeping "the centered timer optically balanced against equal side
     /// chrome". The side chrome has not been equal since #1533 put two circles on the left and one on
     /// the right, and the timer is no longer centred against them — see `bottomControlRow`.
-    private static let bottomControlDiameter: CGFloat = 56
+    private static var bottomControlDiameter: CGFloat {
+        // The system glass button pads its label by about 15pt a side, so a 56pt label drew an 86pt circle
+        // and squeezed the clock between them to "0:…".
+        #if os(iOS)
+        if #available(iOS 26.0, *) { return 32 }
+        #endif
+        return 56
+    }
     /// Tight inset so the glass circles nest into the capsule ends (stopwatch-bar proportions).
     private static let bottomBarInset: CGFloat = 4
 
@@ -563,7 +581,7 @@ struct LiveWorkoutView: View {
 
     private var endWorkoutGlassButton: some View {
         Button { showEndConfirm = true } label: {
-            Image(systemName: "xmark")
+            Image(systemName: "stop.fill")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(StrandPalette.textPrimary)
                 .frame(width: Self.bottomControlDiameter, height: Self.bottomControlDiameter)

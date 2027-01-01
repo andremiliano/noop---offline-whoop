@@ -439,9 +439,11 @@ struct TrendsView: View {
         let atNewest = weekOffset >= 0
         let daysSummary = String(localized: "\(digest.daysWithData)/7 days")
         let daysAccessibility = String(localized: "\(digest.daysWithData) of 7 days had data")
-        return HStack(spacing: NoopMetrics.cardInnerSpacing) {
+        return HStack(spacing: 0) {
             Button { stepWeek(-1) } label: {
                 Image(systemName: "chevron.left").font(StrandFont.headline.weight(.semibold))
+                    .frame(width: 44, height: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(atOldest ? StrandPalette.textTertiary : StrandPalette.accent)
@@ -466,6 +468,8 @@ struct TrendsView: View {
 
             Button { stepWeek(1) } label: {
                 Image(systemName: "chevron.right").font(StrandFont.headline.weight(.semibold))
+                    .frame(width: 44, height: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(atNewest ? StrandPalette.textTertiary : StrandPalette.accent)

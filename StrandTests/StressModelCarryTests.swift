@@ -29,6 +29,15 @@ final class StressModelCarryTests: XCTestCase {
                         "a vitals-less today must carry the last day with RHR/HRV, not calibrate")
     }
 
+    /// The screen names the day a score belongs to, so a carried score must say it is not today's.
+    func testModelNamesTheDayItScored() {
+        let today = "2026-07-02"
+        let fresh = StressModel(days: baseline + [day(today, rhr: 58, hrv: 45)], stored: [], todayKey: today)
+        XCTAssertEqual(fresh?.day, today)
+        let carried = StressModel(days: baseline + [day(today, rhr: nil, hrv: nil)], stored: [], todayKey: today)
+        XCTAssertEqual(carried?.day, "2026-07-01")
+    }
+
     func testNoVitalsAnywhereStillCalibrates() {
         // Genuine cold start: no day has RHR/HRV and nothing stored → honestly calibrating (nil).
         let days = (1...5).map { day("2026-07-0\($0)", rhr: nil, hrv: nil) }

@@ -122,6 +122,7 @@ struct CoachChatView: View {
             Text("What do you want to know?")
                 .font(StrandFont.headline)
                 .foregroundStyle(StrandPalette.textPrimary)
+            CoachDataOffNotice()
             Text("Tap a question, or type your own below.")
                 .font(StrandFont.subhead)
                 .foregroundStyle(StrandPalette.textSecondary)

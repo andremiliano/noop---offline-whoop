@@ -990,7 +990,9 @@ public final class BLEManager: NSObject, ObservableObject {
     /// #280: true while `lastSyncError` currently holds a radio-state message (off / unauthorized /
     /// unsupported) that `centralManagerDidUpdateState` set. Lets the poweredOn transition clear ONLY
     /// that message, never a genuine mid-sync error (e.g. "Sync interrupted").
-    private var radioStateErrorShown = false
+    private var radioStateErrorShown = false {
+        didSet { state.radioProblem = radioStateErrorShown ? state.lastSyncError : nil }
+    }
     /// #391: pending one-shot escalation armed when the central reports `.unauthorized` while the TCC
     /// grant reads as granted (the macOS cold-start settling window). Canceled by ANY later state
     /// callback (the settle resolved); if it fires instead, the state never settled — the wedged-grant

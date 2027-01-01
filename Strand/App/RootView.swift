@@ -448,7 +448,7 @@ struct RootView: View {
         case .sleep: SleepView()
         case .trends: TrendsView()
         case .workouts: WorkoutsView()
-        case .health: HealthView()
+        case .health: healthDetail
         case .stress: StressView()
         case .labBook: LabBookView()
         case .rhythm: RhythmHost()
@@ -497,6 +497,15 @@ struct RootView: View {
         NavigationStack { SettingsView() }
         #else
         SettingsView()
+        #endif
+    }
+
+    // Health's vital tiles push their detail page, so the pane needs the same macOS wrap.
+    @ViewBuilder private var healthDetail: some View {
+        #if os(macOS)
+        NavigationStack { HealthView() }
+        #else
+        HealthView()
         #endif
     }
 

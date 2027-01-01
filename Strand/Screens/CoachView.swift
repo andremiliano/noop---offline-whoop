@@ -39,6 +39,8 @@ struct CoachView: View {
 
     /// K2: confirmation gate for the destructive "Clear conversation" toolbar action.
     @State private var showClearConfirm = false
+    /// The same gate for "Disconnect", which forgets the key as well as the conversation.
+    @State private var showDisconnectConfirm = false
     /// #2243: the coach settings, presented as a sheet. See `CoachSettingsView` for why a sheet
     /// rather than a push.
     @State private var showSettings = false
@@ -125,8 +127,7 @@ struct CoachView: View {
                 }
                 ToolbarItem {
                     Button(role: .destructive) {
-                        coach.disconnect()
-                        keyDraft = ""
+                        showDisconnectConfirm = true
                     } label: {
                         Label("Disconnect", systemImage: "gearshape")
                     }
@@ -142,6 +143,15 @@ struct CoachView: View {
             CoachSettingsView()
                 .environmentObject(coach)
                 .environmentObject(repo)
+        }
+        .alert("Disconnect Coach?", isPresented: $showDisconnectConfirm) {
+            Button("Disconnect", role: .destructive) {
+                coach.disconnect()
+                keyDraft = ""
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes your saved key and deletes this conversation. To use Coach again you'll need to enter the key again.")
         }
         .confirmationDialog(
             "Clear conversation?",
@@ -461,8 +471,7 @@ struct CoachView: View {
             }
             .disabled(coach.messages.isEmpty)
             Button(role: .destructive) {
-                coach.disconnect()
-                keyDraft = ""
+                showDisconnectConfirm = true
             } label: {
                 Label("Disconnect", systemImage: "gearshape")
             }
@@ -524,10 +533,13 @@ struct CoachView: View {
             Text("Ask your first question")
                 .font(StrandFont.headline)
                 .foregroundStyle(StrandPalette.textPrimary)
-            Text("Coach reads a summary of your last two weeks plus 30-day averages and recent workouts, then answers in plain language. Try a suggestion below.")
-                .font(StrandFont.subhead)
-                .foregroundStyle(StrandPalette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if coach.canUseData {
+                Text("Coach reads a summary of your last two weeks plus 30-day averages and recent workouts, then answers in plain language. Try a suggestion below.")
+                    .font(StrandFont.subhead)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            CoachDataOffNotice()
         }
         .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
     }
@@ -889,6 +901,8 @@ struct CoachView: View {
         Label {
             Text(coach.provider == .custom
                  ? "Coach talks only to the server URL you set. Point it at a local model (Ollama, LM Studio, llama.cpp) to keep everything on your own machine. Nothing is sent until you ask."
+                 : !coach.canUseData
+                 ? "Off: the coach answers generally and sends none of your metrics."
                  : "This is the only feature that leaves \(Platform.deviceNounPhrase). It sends a summary of your metrics to \(coach.provider.displayName) using your own key. Nothing is sent until you ask.")
                 .font(StrandFont.footnote)
                 .foregroundStyle(StrandPalette.textTertiary)

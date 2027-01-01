@@ -347,3 +347,37 @@ struct CoachSettingsView: View {
         }
     }
 }
+
+/// Shown on an empty chat while data sharing is off, so the coach never looks as if it had read numbers it
+/// was not given. It opens the settings rather than flipping the switch: the consent text lives there.
+struct CoachDataOffNotice: View {
+    @EnvironmentObject private var coach: AICoachEngine
+    @State private var showSettings = false
+
+    /// Shows itself only while sharing is off. It stays up while the settings are open, because the sheet hangs
+    /// off it: going away on the switch would close the settings under the finger.
+    var body: some View {
+        if !coach.canUseData || showSettings { card }
+    }
+
+    private var card: some View {
+        NoopCard(padding: 14, tint: StrandPalette.chargeColor) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                Label("Coach can't see your numbers yet", systemImage: "lock.fill")
+                    .font(StrandFont.subhead.weight(.semibold))
+                    .foregroundStyle(StrandPalette.textPrimary)
+                Text("Until you turn on data sharing, its answers are general and not about you.")
+                    .font(StrandFont.subhead)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Turn on data sharing") { showSettings = true }
+                    .buttonStyle(.bordered)
+                    .tint(StrandPalette.accent)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .sheet(isPresented: $showSettings) {
+            CoachSettingsView().environmentObject(coach)
+        }
+    }
+}

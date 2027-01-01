@@ -234,7 +234,7 @@ struct StressView: View {
 
             // 2. Today's numbers — uniform tiles in one grid.
             VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-                SectionHeader("Today", overline: "Markers", trailing: String(localized: "vs 30-day baseline"))
+                SectionHeader("\(BodyVitalReading.dayLabel(model.day))", overline: "Markers", trailing: String(localized: "vs 30-day baseline"))
                 tileGrid(model)
             }
             .staggeredAppear(index: 1)
@@ -431,7 +431,13 @@ struct StressView: View {
             VStack(alignment: .leading, spacing: NoopMetrics.cardInnerSpacing) {
                 // The band is stated once, beside the gauge and in the gauge's colour. A pill up here said it
                 // again in a different one.
-                Text("Stress monitor").strandOverline()
+                HStack {
+                    Text("Stress monitor").strandOverline()
+                    Spacer()
+                    Text(verbatim: BodyVitalReading.dayLabel(model.day))
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                }
 
                 HStack(alignment: .center, spacing: NoopMetrics.space5) {
                     // The stress-level vessel: fills to score/3, tinted to the live band, the value
@@ -636,7 +642,7 @@ struct StressView: View {
                     )
                 } footer: {
                     ChartFooter([
-                        ("Today", StressTrace.formatLevel(model.score)),
+                        ("\(BodyVitalReading.dayLabel(model.day))", StressTrace.formatLevel(model.score)),
                         ("Average", StressTrace.formatLevel(avg)),
                         ("Days", "\(points.count)"),
                     ])
@@ -675,7 +681,7 @@ struct StressView: View {
             VStack(alignment: .leading, spacing: NoopMetrics.cardInnerSpacing) {
                 Text("How this is computed").strandOverline()
                 Text(model.usingStored
-                     ? "Today's value is your recorded daily stress score (0-3)."
+                     ? "This is your recorded daily stress score (0-3)."
                      : "Stress is derived from two autonomic signals.")
                     .font(StrandFont.body)
                     .foregroundStyle(StrandPalette.textPrimary)
@@ -834,6 +840,8 @@ private struct StressInputs: Equatable {
 // MARK: - Stress model (transparent: stored value OR z-score derivation)
 
 struct StressModel {
+    /// The day the score belongs to. Not always today: a day with no readings yet carries the last one.
+    let day: String
     let score: Double            // 0–3 (today)
     let band: StressBand
     let explanation: String
@@ -908,6 +916,7 @@ struct StressModel {
             : nil
 
         let s = storedToday ?? derivedToday ?? 1.5
+        self.day = today.day
         self.usingStored = storedToday != nil
         self.score = s
         self.band = StressBand(score: s)

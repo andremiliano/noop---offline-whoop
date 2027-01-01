@@ -1,6 +1,54 @@
 {
   "sourceLanguage": "en",
   "strings": {
+        "Delete this workout?": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Dieses Training löschen?"}}, "es": {"stringUnit": {"state": "translated", "value": "¿Eliminar este entrenamiento?"}}, "fr": {"stringUnit": {"state": "translated", "value": "Supprimer cet entraînement ?"}}, "it": {"stringUnit": {"state": "translated", "value": "Eliminare questo allenamento?"}}, "pl": {"stringUnit": {"state": "translated", "value": "Usunąć ten trening?"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Eliminar este treino?"}}, "ru": {"stringUnit": {"state": "translated", "value": "Удалить эту тренировку?"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "删除这次训练？"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "刪除這次訓練？"}}
+        } },
+        "Delete %lld workouts?": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "%lld Trainings löschen?"}}, "es": {"stringUnit": {"state": "translated", "value": "¿Eliminar %lld entrenamientos?"}}, "fr": {"stringUnit": {"state": "translated", "value": "Supprimer %lld entraînements ?"}}, "it": {"stringUnit": {"state": "translated", "value": "Eliminare %lld allenamenti?"}}, "pl": {"stringUnit": {"state": "translated", "value": "Usunąć treningi (%lld)?"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Eliminar %lld treinos?"}}, "ru": {"stringUnit": {"state": "translated", "value": "Удалить тренировки (%lld)?"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "删除 %lld 次训练？"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "刪除 %lld 次訓練？"}}
+        } },
+        "This can't be undone.": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Das kann nicht rückgängig gemacht werden."}}, "es": {"stringUnit": {"state": "translated", "value": "Esto no se puede deshacer."}}, "fr": {"stringUnit": {"state": "translated", "value": "Cette action est irréversible."}}, "it": {"stringUnit": {"state": "translated", "value": "Questa operazione non può essere annullata."}}, "pl": {"stringUnit": {"state": "translated", "value": "Tego nie można cofnąć."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Isto não pode ser anulado."}}, "ru": {"stringUnit": {"state": "translated", "value": "Это действие нельзя отменить."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "此操作无法撤销。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "此操作無法復原。"}}
+        } },
+        "Disconnect Coach?": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Coach trennen?"}}, "es": {"stringUnit": {"state": "translated", "value": "¿Desconectar Coach?"}}, "fr": {"stringUnit": {"state": "translated", "value": "Déconnecter Coach ?"}}, "it": {"stringUnit": {"state": "translated", "value": "Disconnettere Coach?"}}, "pl": {"stringUnit": {"state": "translated", "value": "Odłączyć Coacha?"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Desligar o treinador?"}}, "ru": {"stringUnit": {"state": "translated", "value": "Отключить Coach?"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "断开 Coach？"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "中斷 Coach 連線？"}}
+        } },
+        "This removes your saved key and deletes this conversation. To use Coach again you'll need to enter the key again.": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Dein gespeicherter Schlüssel und diese Unterhaltung werden gelöscht. Um Coach wieder zu nutzen, musst du den Schlüssel erneut eingeben."}}, "es": {"stringUnit": {"state": "translated", "value": "Se borrarán tu clave guardada y esta conversación. Para volver a usar Coach tendrás que introducir la clave de nuevo."}}, "fr": {"stringUnit": {"state": "translated", "value": "Ta clé enregistrée et cette conversation seront supprimées. Pour réutiliser Coach, tu devras saisir la clé à nouveau."}}, "it": {"stringUnit": {"state": "translated", "value": "La chiave salvata e questa conversazione verranno eliminate. Per usare di nuovo Coach dovrai reinserire la chiave."}}, "pl": {"stringUnit": {"state": "translated", "value": "Zapisany klucz i ta rozmowa zostaną usunięte. Aby ponownie użyć Coacha, trzeba będzie wpisać klucz jeszcze raz."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Isto apaga a chave guardada e esta conversa. Para voltares a usar o treinador, tens de introduzir a chave outra vez."}}, "ru": {"stringUnit": {"state": "translated", "value": "Сохранённый ключ и этот разговор будут удалены. Чтобы снова пользоваться Coach, ключ нужно будет ввести заново."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "这会移除已保存的密钥并删除此对话。再次使用 Coach 时需要重新输入密钥。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "這會移除已儲存的金鑰並刪除此對話。再次使用 Coach 時需要重新輸入金鑰。"}}
+        } },
+        "Coach can't see your numbers yet": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Coach kann deine Werte noch nicht sehen"}}, "es": {"stringUnit": {"state": "translated", "value": "Coach aún no puede ver tus datos"}}, "fr": {"stringUnit": {"state": "translated", "value": "Coach ne voit pas encore tes données"}}, "it": {"stringUnit": {"state": "translated", "value": "Coach non può ancora vedere i tuoi dati"}}, "pl": {"stringUnit": {"state": "translated", "value": "Coach jeszcze nie widzi twoich danych"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "O treinador ainda não vê os teus dados"}}, "ru": {"stringUnit": {"state": "translated", "value": "Coach пока не видит ваши данные"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "Coach 还看不到你的数据"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "Coach 還看不到你的數據"}}
+        } },
+        "Until you turn on data sharing, its answers are general and not about you.": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Solange du die Datenfreigabe nicht einschaltest, sind die Antworten allgemein und nicht auf dich bezogen."}}, "es": {"stringUnit": {"state": "translated", "value": "Hasta que actives el uso de tus datos, sus respuestas son generales y no sobre ti."}}, "fr": {"stringUnit": {"state": "translated", "value": "Tant que tu n'actives pas le partage des données, ses réponses restent générales et ne parlent pas de toi."}}, "it": {"stringUnit": {"state": "translated", "value": "Finché non attivi la condivisione dei dati, le risposte sono generiche e non riguardano te."}}, "pl": {"stringUnit": {"state": "translated", "value": "Dopóki nie włączysz udostępniania danych, odpowiedzi są ogólne i nie dotyczą ciebie."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Enquanto não ativares a partilha de dados, as respostas são gerais e não sobre ti."}}, "ru": {"stringUnit": {"state": "translated", "value": "Пока вы не включите передачу данных, ответы будут общими, а не о вас."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "在你开启数据共享之前，回答都是通用的，并不针对你。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "在你開啟資料分享之前，回答都是通用的，並非針對你。"}}
+        } },
+        "Turn on data sharing": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Datenfreigabe einschalten"}}, "es": {"stringUnit": {"state": "translated", "value": "Activar el uso de datos"}}, "fr": {"stringUnit": {"state": "translated", "value": "Activer le partage des données"}}, "it": {"stringUnit": {"state": "translated", "value": "Attiva la condivisione dei dati"}}, "pl": {"stringUnit": {"state": "translated", "value": "Włącz udostępnianie danych"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Ativar a partilha de dados"}}, "ru": {"stringUnit": {"state": "translated", "value": "Включить передачу данных"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "开启数据共享"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "開啟資料分享"}}
+        } },
+        "Minimise": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Minimieren"}}, "es": {"stringUnit": {"state": "translated", "value": "Minimizar"}}, "fr": {"stringUnit": {"state": "translated", "value": "Réduire"}}, "it": {"stringUnit": {"state": "translated", "value": "Riduci a icona"}}, "pl": {"stringUnit": {"state": "translated", "value": "Zminimalizuj"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Minimizar"}}, "ru": {"stringUnit": {"state": "translated", "value": "Свернуть"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "最小化"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "縮到最小"}}
+        } },
+        "The workout keeps recording": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Das Training wird weiter aufgezeichnet"}}, "es": {"stringUnit": {"state": "translated", "value": "El entrenamiento sigue grabándose"}}, "fr": {"stringUnit": {"state": "translated", "value": "L'entraînement continue d'être enregistré"}}, "it": {"stringUnit": {"state": "translated", "value": "L'allenamento continua a essere registrato"}}, "pl": {"stringUnit": {"state": "translated", "value": "Trening jest nadal nagrywany"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "O treino continua a ser gravado"}}, "ru": {"stringUnit": {"state": "translated", "value": "Запись тренировки продолжается"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "训练会继续记录"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "訓練會繼續記錄"}}
+        } },
+        "After a restart": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Nach einem Neustart"}}, "es": {"stringUnit": {"state": "translated", "value": "Después de reiniciar"}}, "fr": {"stringUnit": {"state": "translated", "value": "Après un redémarrage"}}, "it": {"stringUnit": {"state": "translated", "value": "Dopo un riavvio"}}, "pl": {"stringUnit": {"state": "translated", "value": "Po ponownym uruchomieniu"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Depois de reiniciares"}}, "ru": {"stringUnit": {"state": "translated", "value": "После перезагрузки"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "重启之后"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "重新開機後"}}
+        } },
+        "Bluetooth is off. Turn it on to connect to your strap.": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Bluetooth ist aus. Schalte es ein, um dein Band zu verbinden."}}, "es": {"stringUnit": {"state": "translated", "value": "El Bluetooth está desactivado. Actívalo para conectar tu correa."}}, "fr": {"stringUnit": {"state": "translated", "value": "Le Bluetooth est désactivé. Active-le pour connecter ton bracelet."}}, "it": {"stringUnit": {"state": "translated", "value": "Il Bluetooth è disattivato. Attivalo per collegare la fascia."}}, "pl": {"stringUnit": {"state": "translated", "value": "Bluetooth jest wyłączony. Włącz go, aby połączyć się z opaską."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "O Bluetooth está desligado. Liga-o para ligares a tua pulseira."}}, "ru": {"stringUnit": {"state": "translated", "value": "Bluetooth выключен. Включите его, чтобы подключить браслет."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "蓝牙已关闭。请打开蓝牙以连接手环。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "藍牙已關閉。請開啟藍牙以連接手環。"}}
+        } },
+        "This device can't use Bluetooth Low Energy.": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Dieses Gerät unterstützt kein Bluetooth Low Energy."}}, "es": {"stringUnit": {"state": "translated", "value": "Este dispositivo no admite Bluetooth Low Energy."}}, "fr": {"stringUnit": {"state": "translated", "value": "Cet appareil ne prend pas en charge le Bluetooth Low Energy."}}, "it": {"stringUnit": {"state": "translated", "value": "Questo dispositivo non supporta il Bluetooth Low Energy."}}, "pl": {"stringUnit": {"state": "translated", "value": "To urządzenie nie obsługuje Bluetooth Low Energy."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Este dispositivo não suporta Bluetooth Low Energy."}}, "ru": {"stringUnit": {"state": "translated", "value": "Это устройство не поддерживает Bluetooth Low Energy."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "此设备不支持低功耗蓝牙。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "此裝置不支援低功耗藍牙。"}}
+        } },
+        "NOOP isn't allowed to use Bluetooth. Open iPhone Settings → NOOP → Bluetooth — if it's already on, toggle it off and back on, then quit and reopen NOOP.": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "NOOP darf Bluetooth nicht verwenden. Öffne iPhone-Einstellungen → NOOP → Bluetooth. Wenn es schon an ist, schalte es aus und wieder ein, beende NOOP dann und öffne es erneut."}}, "es": {"stringUnit": {"state": "translated", "value": "NOOP no tiene permiso para usar el Bluetooth. Abre Ajustes del iPhone → NOOP → Bluetooth. Si ya está activado, desactívalo y vuelve a activarlo; después cierra NOOP y ábrelo de nuevo."}}, "fr": {"stringUnit": {"state": "translated", "value": "NOOP n'est pas autorisé à utiliser le Bluetooth. Ouvre Réglages de l'iPhone → NOOP → Bluetooth. S'il est déjà activé, désactive-le puis réactive-le, puis quitte et rouvre NOOP."}}, "it": {"stringUnit": {"state": "translated", "value": "NOOP non è autorizzato a usare il Bluetooth. Apri Impostazioni iPhone → NOOP → Bluetooth. Se è già attivo, disattivalo e riattivalo, poi chiudi e riapri NOOP."}}, "pl": {"stringUnit": {"state": "translated", "value": "NOOP nie ma zgody na użycie Bluetooth. Otwórz Ustawienia iPhone'a → NOOP → Bluetooth. Jeśli jest już włączony, wyłącz go i włącz ponownie, a potem zamknij i otwórz NOOP."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "O NOOP não tem permissão para usar o Bluetooth. Abre Definições do iPhone → NOOP → Bluetooth. Se já estiver ligado, desliga-o e volta a ligá-lo, depois fecha e abre o NOOP outra vez."}}, "ru": {"stringUnit": {"state": "translated", "value": "NOOP не разрешено использовать Bluetooth. Откройте Настройки iPhone → NOOP → Bluetooth. Если он уже включён, выключите и снова включите его, затем закройте и откройте NOOP."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "NOOP 未获准使用蓝牙。请打开 iPhone 设置 → NOOP → 蓝牙。如果已开启，请关闭后再打开，然后退出并重新打开 NOOP。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "NOOP 未獲准使用藍牙。請開啟 iPhone 設定 → NOOP → 藍牙。如果已開啟，請關閉後再開啟，然後結束並重新打開 NOOP。"}}
+        } },
+        "This is your recorded daily stress score (0-3).": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Das ist dein aufgezeichneter täglicher Stresswert (0-3)."}}, "es": {"stringUnit": {"state": "translated", "value": "Esta es tu puntuación diaria de estrés registrada (0-3)."}}, "fr": {"stringUnit": {"state": "translated", "value": "C'est ton score de stress quotidien enregistré (0-3)."}}, "it": {"stringUnit": {"state": "translated", "value": "Questo è il tuo punteggio di stress giornaliero registrato (0-3)."}}, "pl": {"stringUnit": {"state": "translated", "value": "To twój zapisany dzienny wynik stresu (0-3)."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Esta é a tua pontuação diária de stress registada (0-3)."}}, "ru": {"stringUnit": {"state": "translated", "value": "Это ваша записанная дневная оценка стресса (0-3)."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "这是你记录的每日压力分数（0-3）。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "這是你記錄的每日壓力分數（0-3）。"}}
+        } },
+        "This stops recording and saves what's captured so far. It can't be resumed. A workout under a minute isn't saved.": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Das beendet die Aufzeichnung und speichert, was bisher erfasst wurde. Das lässt sich nicht fortsetzen. Ein Training unter einer Minute wird nicht gespeichert."}}, "es": {"stringUnit": {"state": "translated", "value": "Esto detiene la grabación y guarda lo registrado hasta ahora. No se puede reanudar. Un entrenamiento de menos de un minuto no se guarda."}}, "fr": {"stringUnit": {"state": "translated", "value": "Cela arrête l'enregistrement et sauvegarde ce qui a été capturé jusqu'à présent. Impossible de le reprendre. Un entraînement de moins d'une minute n'est pas enregistré."}}, "it": {"stringUnit": {"state": "translated", "value": "Interrompe la registrazione e salva quanto acquisito finora. Non può essere ripreso. Un allenamento di meno di un minuto non viene salvato."}}, "pl": {"stringUnit": {"state": "translated", "value": "Spowoduje to zatrzymanie nagrywania i zapisanie dotychczas przechwyconego materiału. Nie można tego wznowić. Trening krótszy niż minuta nie jest zapisywany."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Isto para a gravação e guarda o que foi captado até ao momento. Não pode ser retomada. Um treino com menos de um minuto não é guardado."}}, "ru": {"stringUnit": {"state": "translated", "value": "Запись остановится, а собранные данные сохранятся. Возобновить тренировку будет нельзя. Тренировка короче минуты не сохраняется."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "这将停止记录并保存目前采集的数据，之后无法继续。不足一分钟的训练不会保存。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "這將停止記錄並儲存目前擷取的資料，之後無法繼續。不足一分鐘的訓練不會儲存。"}}
+        } },
         "Steps are probably too low. The strap misses steps when your hand stays still, like on a treadmill rail, and the phone only counts when you carry it.": { "localizations": {
           "de": {"stringUnit": {"state": "translated", "value": "Die Schritte sind wahrscheinlich zu niedrig. Das Armband verpasst Schritte, wenn deine Hand ruhig bleibt, etwa am Laufbandgriff, und das Handy zählt nur, wenn du es bei dir trägst."}}, "es": {"stringUnit": {"state": "translated", "value": "Los pasos probablemente son demasiado bajos. La pulsera no detecta pasos si tu mano está quieta, como en la barra de la cinta, y el teléfono solo cuenta si lo llevas encima."}}, "fr": {"stringUnit": {"state": "translated", "value": "Le nombre de pas est probablement trop bas. Le bracelet rate des pas quand ta main reste immobile, comme sur la barre du tapis, et le téléphone ne compte que si tu le portes."}}, "it": {"stringUnit": {"state": "translated", "value": "I passi sono probabilmente troppo bassi. Il bracciale perde passi quando la mano resta ferma, come sul corrimano del tapis roulant, e il telefono conta solo se lo porti con te."}}, "pl": {"stringUnit": {"state": "translated", "value": "Liczba kroków jest prawdopodobnie zaniżona. Opaska gubi kroki, gdy dłoń jest nieruchoma, np. na poręczy bieżni, a telefon liczy tylko wtedy, gdy masz go przy sobie."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Os passos estão provavelmente abaixo do real. A pulseira falha passos quando a tua mão fica parada, como no apoio da passadeira, e o telemóvel só conta se o levares contigo."}}, "ru": {"stringUnit": {"state": "translated", "value": "Шагов, вероятно, показано слишком мало. Браслет пропускает шаги, когда рука неподвижна, например на поручне беговой дорожки, а телефон считает, только если он при вас."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "步数可能偏低。手保持不动时（例如扶着跑步机扶手），手环会漏记步数；手机只有带在身上时才会计步。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "步數可能偏低。手保持不動時（例如扶著跑步機扶手），手環會漏記步數；手機只有帶在身上時才會計步。"}}
         } },
@@ -170938,64 +170986,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "To pozostanie na Twoim urządzeniu. Nigdy nie jest przesyłany, nigdy synchronizowany, nigdy udostępniany."
-          }
-        }
-      }
-    },
-    "This stops recording and saves what's captured so far. It can't be resumed.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Das beendet die Aufzeichnung und speichert, was bisher erfasst wurde. Das lässt sich nicht fortsetzen."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esto detiene la grabación y guarda lo registrado hasta ahora. No se puede reanudar."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cela arrête l'enregistrement et sauvegarde ce qui a été capturé jusqu'à présent. Impossible de le reprendre."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Interrompe la registrazione e salva quanto acquisito finora. Non può essere ripreso."
-          }
-        },
-        "pt-PT": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Isto para a gravação e guarda o que foi captado até ao momento. Não pode ser retomada."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Запись остановится, а собранные данные сохранятся. Возобновить тренировку будет нельзя."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这将停止记录并保存目前采集的数据，之后无法继续。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這將停止記錄並儲存目前擷取的資料，之後無法繼續。"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spowoduje to zatrzymanie nagrywania i zapisanie dotychczas przechwyconego materiału. Nie można tego wznowić."
           }
         }
       }

@@ -196,7 +196,7 @@ struct LiveView: View {
                 model.endWorkout()
             }
         } message: {
-            Text("This stops recording and saves what's captured so far. It can't be resumed.")
+            Text("This stops recording and saves what's captured so far. It can't be resumed. A workout under a minute isn't saved.")
         }
     }
 

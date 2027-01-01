@@ -2067,11 +2067,13 @@ struct SleepView: View {
         let lastIndex = max(navDays.count - 1, 0)
         let title = nightRelativeLabel
         VStack(alignment: .leading, spacing: NoopMetrics.cardInnerSpacing) {
-            HStack(spacing: NoopMetrics.cardInnerSpacing) {
+            HStack(spacing: 0) {
                 Button { if nightOffset < lastIndex { nightOffset += 1 } } label: {
                     Image(systemName: "chevron.left")
                         .font(StrandFont.headline)
                         .foregroundStyle(nightOffset >= lastIndex ? StrandPalette.textTertiary : StrandPalette.accent)
+                        .frame(width: 44, height: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(LiquidPressStyle())
                 .disabled(nightOffset >= lastIndex)
@@ -2108,6 +2110,8 @@ struct SleepView: View {
                     Image(systemName: "chevron.right")
                         .font(StrandFont.headline)
                         .foregroundStyle(nightOffset == 0 ? StrandPalette.textTertiary : StrandPalette.accent)
+                        .frame(width: 44, height: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(LiquidPressStyle())
                 .disabled(nightOffset == 0)

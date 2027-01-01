@@ -201,7 +201,7 @@ struct IOSDiagnostics {
     /// Heuristic: a build is "sideloaded" (a dev / AltStore / free-Apple-ID install) when it ships an
     /// `embedded.mobileprovision` AND has no App Store receipt. App Store / TestFlight builds have a
     /// receipt and (for App Store) no embedded profile.
-    private static func isSideloadedBuild() -> Bool {
+    static func isSideloadedBuild() -> Bool {
         let hasProfile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") != nil
         let receiptExists: Bool = {
             guard let url = Bundle.main.appStoreReceiptURL else { return false }

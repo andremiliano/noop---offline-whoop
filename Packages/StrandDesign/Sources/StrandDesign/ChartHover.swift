@@ -258,20 +258,67 @@ extension View {
     /// The hold comes first so a scroll never touches the chart: an earlier plain drag fired on any
     /// diagonal scroll and redrew the chart every frame. Set without animation so the chart does not
     /// re-run its draw-on while scrubbing. `clamp` keeps `x` inside the plot.
+    @ViewBuilder
     public func chartTouchScrub(_ x: Binding<CGFloat?>, enabled: Bool = true,
                                 clamp: ClosedRange<CGFloat>? = nil) -> some View {
+        let move: (CGFloat?) -> Void = { raw in
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                x.wrappedValue = raw.map { r in clamp.map { min(max(r, $0.lowerBound), $0.upperBound) } ?? r }
+            }
+        }
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            gesture(PressScrubGesture(enabled: enabled, move: move))
+        } else {
+            pressThenDrag(enabled: enabled, move: move)
+        }
+        #else
+        pressThenDrag(enabled: enabled, move: move)
+        #endif
+    }
+
+    private func pressThenDrag(enabled: Bool, move: @escaping (CGFloat?) -> Void) -> some View {
         gesture(LongPressGesture(minimumDuration: 0.2)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
             .onChanged { value in
                 guard case .second(true, let drag?) = value else { return }
-                let raw = drag.location.x
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) { x.wrappedValue = clamp.map { min(max(raw, $0.lowerBound), $0.upperBound) } ?? raw }
+                move(drag.location.x)
             }
-            .onEnded { _ in x.wrappedValue = nil },
+            .onEnded { _ in move(nil) },
             including: enabled ? .all : .none)
     }
 }
+
+#if os(iOS)
+/// UIKit's own press-and-hold. SwiftUI's sequenced press-then-drag claims the touch from the start, so a
+/// swipe that began on a chart did not scroll the page; this one fails as soon as the finger moves before the
+/// hold is up, and the scroll view takes over.
+@available(iOS 18.0, *)
+private struct PressScrubGesture: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let move: (CGFloat?) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let press = UILongPressGestureRecognizer()
+        press.minimumPressDuration = 0.2
+        press.isEnabled = enabled
+        return press
+    }
+
+    func updateUIGestureRecognizer(_ press: UILongPressGestureRecognizer, context: Context) {
+        press.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
+        switch press.state {
+        case .began, .changed: move(context.converter.localLocation.x)
+        case .ended, .cancelled, .failed: move(nil)
+        default: break
+        }
+    }
+}
+#endif
 
 #endif

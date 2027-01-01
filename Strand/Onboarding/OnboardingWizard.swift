@@ -406,12 +406,17 @@ private struct ExpectationsStep: View {
                 }
 
                 #if os(iOS)
-                // The iPhone-only reality: this is a sideloaded build, so set the re-sign + unlock
-                // expectation up front rather than letting it surprise people later (#222 / cert expiry).
+                // The iPhone-only reality: a sideloaded build sets the re-sign + unlock expectation up front
+                // rather than letting it surprise people later (#222 / cert expiry). A TestFlight or App Store
+                // install never needs re-signing, so it only gets the unlock half.
+                let sideloaded = IOSDiagnostics.isSideloadedBuild()
                 expectationRow(
                     icon: "iphone.gen3",
-                    title: String(localized: "Installed outside the App Store"),
-                    body: String(localized: "On iPhone this is a sideloaded build. Re-sign it about every 7 days on a free Apple ID (longer on a paid account). After your phone reboots, unlock it once so NOOP can read and sync its data.")
+                    title: sideloaded ? String(localized: "Installed outside the App Store")
+                        : String(localized: "After a restart"),
+                    body: sideloaded
+                        ? String(localized: "On iPhone this is a sideloaded build. Re-sign it about every 7 days on a free Apple ID (longer on a paid account). After your phone reboots, unlock it once so NOOP can read and sync its data.")
+                        : String(localized: "After your iPhone reboots, unlock it once. Until you do, iOS keeps NOOP's files locked (Data Protection), so new history can't be written or synced.")
                 )
                 .opacity(shown ? 1 : 0)
                 .offset(y: shown ? 0 : 8)
@@ -539,10 +544,14 @@ private struct ScanStep: View {
         StepShell(title: String(localized: "Find your strap"),
                   subtitle: live.bonded ? String(localized: "Bonded. You're set.") : String(localized: "Pick your strap below, then tap Scan. NOOP will find it.")) {
             VStack(spacing: 24) {
-                RadarSweep(active: scanning && !live.bonded, bonded: live.bonded)
+                RadarSweep(active: scanning && !live.bonded && live.radioProblem == nil, bonded: live.bonded)
                     .frame(width: 220, height: 220)
 
                 statusLine
+
+                if let problem = live.radioProblem ?? live.pairingHint {
+                    PairingProblemCard(message: problem).frame(maxWidth: 480)
+                }
 
                 if !live.bonded {
                     VStack(spacing: 8) {
@@ -570,10 +579,11 @@ private struct ScanStep: View {
                     }
 
                     Button(action: { startScan() }) {
-                        Label(scanning ? "Scanning…" : "Scan", systemImage: "dot.radiowaves.left.and.right")
+                        Label(scanning && live.radioProblem == nil ? "Scanning…" : "Scan",
+                              systemImage: "dot.radiowaves.left.and.right")
                     }
                     .buttonStyle(SecondaryButtonStyle())
-                    .disabled(scanning)
+                    .disabled(scanning || live.radioProblem != nil)
 
                     DisclosureToggle(open: $showHelp, label: String(localized: "Don't see it?"))
 
@@ -600,7 +610,7 @@ private struct ScanStep: View {
                 StatePill("Connected", tone: .positive)
             } else if live.connected {
                 StatePill("Connecting…", tone: .warning, pulsing: true)
-            } else if scanning {
+            } else if scanning && live.radioProblem == nil {
                 StatePill("Searching", tone: .accent, pulsing: true)
             } else {
                 StatePill("Ready to scan", tone: .neutral, showsDot: false)
