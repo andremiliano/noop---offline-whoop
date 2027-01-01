@@ -64,11 +64,11 @@ struct WorkoutDetailView: View {
     /// Drives the GPX/FIT export chooser for the recorded route.
     @State private var showRouteExport = false
 
-    /// Steps over the session window for an on-foot sport (#398): the count plus whether it came from the
-    /// strap's own counter (MG/5.0) or the phone pedometer (fallback for WHOOP 4.0 / not-yet-synced / CSV
-    /// import). nil = not an on-foot sport, or no step source had data for the window.
-    private struct StepReadout { let count: Int; let fromStrap: Bool }
-    @State private var steps: StepReadout?
+    /// Steps over the session window for an on-foot sport (#398): the higher of the strap's own counter and
+    /// the phone pedometer. nil = not an on-foot sport, or no step source had data for the window.
+    @State private var steps: WorkoutStepReadout?
+    /// Bumped when a strap sync finishes, so a page opened right after the workout fills in by itself.
+    @State private var syncTick = 0
     /// A distance for a session that recorded none itself (a strap-only run): the overlapping Apple Watch
     /// workout's, else the phone pedometer's estimate. Its caption names which.
     private struct BorrowedDistance { let meters: Double; let fromWatch: Bool }
@@ -119,6 +119,7 @@ struct WorkoutDetailView: View {
                        topBackground: liquidScaffoldSky()) {
             headerCard
             statStrip
+            lowStepsNote
             sessionPartsCard
             routeCard
             splitsCard
@@ -138,7 +139,15 @@ struct WorkoutDetailView: View {
                 Button("Done") { dismiss() }
             }
         }
-        .task { await load() }
+        .task(id: syncTick) { await load() }
+        .task {
+            // Read through the shared model, not an observed one: it publishes about once a second (see
+            // WorkoutsView's PERF note). One sync can finish in several slices, so wait for the last.
+            guard let live = AppModel.shared?.live else { return }
+            let synced = live.$lastSyncedAt.dropFirst().compactMap { $0 }.removeDuplicates()
+                .debounce(for: .seconds(2), scheduler: DispatchQueue.main)
+            for await _ in synced.values { syncTick += 1 }
+        }
     }
 
     // MARK: - Load
@@ -196,22 +205,20 @@ struct WorkoutDetailView: View {
             from: row.startTs, to: row.endTs, maxHR: Double(profile.hrMax), source: row.source)
 
         // Steps for an on-foot session (#398), computed at display time over the exact window so it
-        // "fills in after sync": prefer the strap's own counter (MG/5.0) once it has offloaded the window,
-        // else the phone pedometer (any strap, incl. WHOOP 4.0 / CSV-import). Never shown for non-foot
-        // sports (cycling/rowing/… have no footfalls). Both sources return nil for "no data", so an empty
-        // window stays "–" rather than a fabricated 0.
-        var stepReadout: StepReadout? = nil
+        // "fills in after sync": the higher of the strap's own counter (MG/5.0) and the phone pedometer, as
+        // either can only miss steps (`WorkoutStepReadout.resolve`). Never shown for non-foot sports
+        // (cycling/rowing/… have no footfalls). Both sources return nil for "no data", so an empty window
+        // stays "–" rather than a fabricated 0.
+        var stepReadout: WorkoutStepReadout? = nil
         if WorkoutCatalog.isOnFoot(row.sport) {
-            if let ticks = await repo.strapStepTicks(from: row.startTs, to: row.endTs) {
-                // Same per-user ticks-per-step calibration the daily total applies (#139), floor 0.5.
-                let scaled = Int((Double(ticks) / max(profile.stepTicksPerStep, 0.5)).rounded())
-                if scaled > 0 { stepReadout = StepReadout(count: scaled, fromStrap: true) }
-            }
-            if stepReadout == nil,
-               let ped = await WorkoutPedometer.steps(fromSec: row.startTs, toSec: row.endTs), ped > 0 {
-                stepReadout = StepReadout(count: ped, fromStrap: false)
-            }
+            // Same per-user ticks-per-step calibration the daily total applies (#139), floor 0.5.
+            let strap = await repo.strapStepTicks(from: row.startTs, to: row.endTs)
+                .map { Int((Double($0) / max(profile.stepTicksPerStep, 0.5)).rounded()) }
+            let phone = await WorkoutPedometer.steps(fromSec: row.startTs, toSec: row.endTs)
+            stepReadout = .resolve(strap: strap, phone: phone,
+                                   seconds: row.durationS ?? Double(row.endTs - row.startTs))
         }
+        let stepsTooLow = stepReadout?.tooLow == true
 
         // A strap-recorded session has no distance of its own. Borrow the overlapping Apple Watch workout's
         // (most of the window shared), else the phone's own estimate for an on-foot sport.
@@ -245,10 +252,13 @@ struct WorkoutDetailView: View {
             computedSplits = RouteSplits.compute(pts, unitMeters: splitUnitMeters)
         }
 
-        let loadedSections = await WorkoutSectionsLoader.load(row: row, repo: repo,
+        var loadedSections = await WorkoutSectionsLoader.load(row: row, repo: repo,
                                                               stepsFromStrap: stepReadout?.fromStrap == true,
                                                               ticksPerStep: profile.stepTicksPerStep,
                                                               healthSteps: health?.steps ?? [])
+
+        // Running, walking and standing cut from a count that missed most steps would be made up.
+        if stepsTooLow, loadedSections.sections.contains(where: \.estimated) { loadedSections.sections = [] }
 
         // Each split's heart rate and cadence: the watch's own readings for a Health workout, else the
         // strap's samples and the step bins the sections were cut from.
@@ -260,7 +270,7 @@ struct WorkoutDetailView: View {
                     .map { (ts: $0.ts, bpm: Double($0.bpm)) }
             }
             let steps = (health?.steps).flatMap { $0.isEmpty ? nil : $0 }
-                ?? loadedSections.bins.compactMap { b in
+                ?? (stepsTooLow ? [] : loadedSections.bins).compactMap { b in
                     b.steps.map { (start: b.start, end: b.start + WorkoutSections.binSec, count: $0) }
                 }
             splitDetail = RouteSplits.details(computedSplits, hr: hr, steps: steps)
@@ -284,6 +294,8 @@ struct WorkoutDetailView: View {
             else { efforts = WorkoutSections.efforts(raw) }
         }
 
+        // A newer load (a sync finished) owns the page now.
+        guard !Task.isCancelled else { return }
         await MainActor.run {
             self.restDrops = drops
             self.efforts = efforts
@@ -440,7 +452,7 @@ struct WorkoutDetailView: View {
                          value: steps.map { grouped(Double($0.count)) } ?? "–",
                          caption: steps.map { $0.fromStrap ? String(localized: "strap")
                                                           : String(localized: "phone") },
-                         accent: steps != nil ? StrandPalette.metricCyan : StrandPalette.textTertiary)
+                         accent: steps.map { !$0.tooLow } == true ? StrandPalette.metricCyan : StrandPalette.textTertiary)
             }
             StatTile(label: "Avg HR",
                      value: row.avgHr.map { "\($0)" } ?? "–",
@@ -454,6 +466,17 @@ struct WorkoutDetailView: View {
                      value: row.energyKcal.map { grouped($0) } ?? "–",
                      caption: row.energyKcal != nil ? "kcal" : nil,
                      accent: row.energyKcal != nil ? StrandPalette.metricAmber : StrandPalette.textTertiary)
+        }
+    }
+
+    /// Said under the tiles when the step count cannot be right.
+    @ViewBuilder private var lowStepsNote: some View {
+        if steps?.tooLow == true {
+            Label("Steps are probably too low. The strap misses steps when your hand stays still, like on a treadmill rail, and the phone only counts when you carry it.",
+                  systemImage: "exclamationmark.triangle")
+                .font(StrandFont.footnote)
+                .foregroundStyle(StrandPalette.statusWarning)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -947,7 +970,7 @@ struct WorkoutDetailView: View {
     /// "m:ss /mi" (imperial). "–" when distance or duration is missing/zero (pace undefined — honest).
     /// Steps per minute over the session, for an on-foot sport with a step count.
     private var cadenceStepsPerMinute: Int? {
-        guard let steps, WorkoutCatalog.isOnFoot(row.sport) else { return nil }
+        guard let steps, !steps.tooLow, WorkoutCatalog.isOnFoot(row.sport) else { return nil }
         let minutes = (row.durationS ?? Double(row.endTs - row.startTs)) / 60
         guard minutes >= 1 else { return nil }
         return Int((Double(steps.count) / minutes).rounded())

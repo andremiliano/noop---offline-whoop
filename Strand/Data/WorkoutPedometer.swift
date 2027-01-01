@@ -55,3 +55,28 @@ enum WorkoutPedometer {
     static func distanceM(fromSec: Int, toSec: Int) async -> Double? { nil }
     #endif
 }
+
+/// The step count an on-foot workout shows, and where it came from. One resolver, so the tile, the cadence
+/// and the sections cannot each pick their own source.
+struct WorkoutStepReadout: Equatable {
+    let count: Int
+    let fromStrap: Bool
+    /// The count is below what walking can produce, so it is shown with a warning and nothing is built on it.
+    let tooLow: Bool
+
+    /// Steps a minute under which a walk or run was not counted properly. A slow walk is about 80, and a
+    /// strap on a hand that holds a treadmill rail reads 20 to 40.
+    static let lowestBelievablePerMinute = 50.0
+
+    /// The higher of the strap's and the phone's counts, the strap's on a tie. Each can only miss steps here:
+    /// the strap when the hand is still or the workout has not finished syncing, the phone when it is put
+    /// down. nil when neither counted any.
+    static func resolve(strap: Int?, phone: Int?, seconds: Double) -> WorkoutStepReadout? {
+        let s = max(strap ?? 0, 0), p = max(phone ?? 0, 0)
+        let count = max(s, p)
+        guard count > 0 else { return nil }
+        // Under two minutes, starting and stopping is most of the workout.
+        let low = seconds >= 120 && Double(count) / (seconds / 60) < lowestBelievablePerMinute
+        return WorkoutStepReadout(count: count, fromStrap: s >= p, tooLow: low)
+    }
+}
