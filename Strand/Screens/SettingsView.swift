@@ -26,29 +26,32 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var title: LocalizedStringKey {
+    /// Already translated, so the search can match on it too.
+    var name: String {
         switch self {
-        case .profile:       return "Profile"
-        case .language:      return "Language & units"
-        case .appearance:    return "Appearance"
-        case .strap:         return "Strap & sync"
-        case .scores:        return "Scores & sleep"
-        case .backup:        return "Backup & restore"
+        case .profile:       return String(localized: "Profile")
+        case .language:      return String(localized: "Language & units")
+        case .appearance:    return String(localized: "Appearance")
+        case .strap:         return String(localized: "Strap & sync")
+        case .scores:        return String(localized: "Scores & sleep")
+        case .backup:        return String(localized: "Backup & restore")
         #if os(iOS)
-        case .notifications: return "Live notifications"
+        case .notifications: return String(localized: "Live notifications")
         #endif
-        case .features:      return "Features"
-        case .coach:         return "AI Coach"
-        case .advanced:      return "Advanced"
-        case .about:         return "About"
+        case .features:      return String(localized: "Features")
+        case .coach:         return String(localized: "AI Coach")
+        case .advanced:      return String(localized: "Advanced")
+        case .about:         return String(localized: "About")
         }
     }
+
+    var title: LocalizedStringKey { LocalizedStringKey(name) }
 
     var summary: LocalizedStringKey {
         switch self {
         case .profile:       return "Age, weight, height, heart-rate zones"
         case .language:      return "App language, clock, distance, temperature"
-        case .appearance:    return "Theme, colours, Today layout, background"
+        case .appearance:    return "Theme, app icon, colours, Today layout"
         case .strap:         return "Connection, setup guide, strap log"
         case .scores:        return "HRV, sleep staging, Charge baseline"
         case .backup:        return "Export, import, storage"
@@ -109,7 +112,14 @@ struct SettingsView: View {
     /// The page to show; nil is the index.
     let page: SettingsPage?
 
-    init(page: SettingsPage? = nil) { self.page = page }
+    /// `showingMore` opens the page with "More options" already unfolded, for a search result that may sit there.
+    init(page: SettingsPage? = nil, showingMore: Bool = false) {
+        self.page = page
+        _showMoreAppearance = State(initialValue: showingMore)
+    }
+
+    @State private var showMoreAppearance: Bool
+    @State private var searchText = ""
 
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var live: LiveState
@@ -207,9 +217,6 @@ struct SettingsView: View {
     @AppStorage(UnitPrefs.syncLiveActivityKey) private var syncLiveActivityEnabled = true
     @AppStorage(UnitPrefs.liftLiveActivityKey) private var liftLiveActivityEnabled = true
     @AppStorage(DayCycleMode.storageKey) private var dayCycleModeRaw = DayCycleMode.sleepOnset.rawValue
-    // Alternate app icon (iOS only) — false = Titanium (primary AppIcon), true = Blue Titanium
-    // ("AppIcon-Navy"). Display-only preference; the live switch goes through setAlternateIconName.
-    @AppStorage("appIcon.alt") private var useNavyIcon = false
     // Light/Dark/System theme. Read by both app roots' .preferredColorScheme; default follows the OS.
     @AppStorage(AppearanceMode.storageKey) private var appearanceRaw = AppearanceMode.system.rawValue
     // App-owned copy language. Apple binds a bundle localization at process launch, so this writes the
@@ -389,15 +396,39 @@ struct SettingsView: View {
 
     // MARK: - Index
 
-    private var index: some View {
-        ForEach(SettingsPage.groups, id: \.self) { group in
-            NoopCard(padding: 0) {
-                VStack(spacing: 0) {
-                    ForEach(group) { item in
-                        indexRow(item, isLast: item == group.last)
+    @ViewBuilder private var index: some View {
+        SettingsSearchField(text: $searchText)
+        if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+            ForEach(SettingsPage.groups, id: \.self) { group in
+                NoopCard(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(group) { item in
+                            indexRow(item, isLast: item == group.last)
+                        }
                     }
                 }
             }
+        } else {
+            SettingsSearchResults(hits: SettingsSearch.matches(searchText))
+        }
+    }
+
+    /// What a page is set to right now, shown at the end of its row. Only where one short word says it.
+    private func currentValue(_ page: SettingsPage) -> String? {
+        switch page {
+        case .language:
+            let language = AppLanguage(rawValue: appLanguageRaw) ?? .system
+            return language == .system ? nil : language.autonym
+        case .appearance: return AppearanceMode(rawValue: appearanceRaw)?.label
+        case .strap:
+            guard live.connected, let pct = live.batteryPct else { return strapStatusTitle }
+            return "\(Int(pct.rounded()))%"
+        case .coach:      return coachEnabled ? String(localized: "On") : String(localized: "Off")
+        #if os(iOS)
+        case .notifications: return liveActivityEnabled ? String(localized: "On") : String(localized: "Off")
+        #endif
+        case .about:      return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        default:          return nil
         }
     }
 
@@ -424,6 +455,13 @@ struct SettingsView: View {
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: NoopMetrics.space2)
+                if let value = currentValue(item) {
+                    Text(value)
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
                 Image(systemName: "chevron.right")
                     .font(StrandFont.footnote)
                     .foregroundStyle(StrandPalette.textTertiary)
@@ -455,8 +493,8 @@ struct SettingsView: View {
             unitsCard
         case .appearance:
             appearanceCard
-            liquidTodayCard
-            glanceLayoutCard
+            todayLayoutCard
+            moreAppearanceCard
         case .strap:
             strapCard
             #if os(iOS)
@@ -1316,36 +1354,6 @@ struct SettingsView: View {
             blurb: "Choose Light, Dark, or follow your system. Dark is the signature near-black; Light keeps the same clean look on a bright canvas."
         ) {
             VStack(spacing: 0) {
-                #if os(iOS)
-                // #1841: the same preference Android drives its own bar with, by name and meaning. Here
-                // the SYSTEM owns the behaviour — iOS 26 minimises the tab bar to a pill on scroll rather
-                // than sliding it away — so this asks for the platform's reading of the intent rather
-                // than reproducing ours. Below iOS 26 the modifier is inert and the row simply does
-                // nothing, which is why it is not offered there.
-                if #available(iOS 26.0, *) {
-                    FormRow(label: "Hide bar when scrolling") {
-                        Toggle("", isOn: $bottomBarAutoHide)
-                            .labelsHidden()
-                            .tint(StrandPalette.accent)
-                            .accessibilityLabel("Hide bar when scrolling")
-                    }
-                    rowDivider
-                }
-                #endif
-                // Theme presets — one-tap bundles coordinating accent + chart world + backdrop + card
-                // opacity. Derived (no stored value): tweaking any control below flips this to Custom.
-                FormRow(label: "Preset") {
-                    Picker("Preset", selection: themePresetBinding) {
-                        ForEach(ThemePreset.allCases) { p in
-                            Text(p.label).tag(p)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .tint(StrandPalette.accent)
-                    .accessibilityLabel("Theme preset")
-                }
-                rowDivider
                 FormRow(label: "Theme") {
                     Picker("Theme", selection: $appearanceRaw) {
                         ForEach(AppearanceMode.allCases) { mode in
@@ -1378,21 +1386,6 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 rowDivider
-                FormRow(label: "Sleep chart") {
-                    // Classic = the per-stage timeline rows (default). Filled/Ribbon = the WHOOP-style
-                    // single stepped hypnogram, filled to the baseline or as a slim band. Display-only —
-                    // same stages either way; falls back to Classic on a night with no timestamped segments.
-                    Picker("Sleep chart", selection: $sleepChartStyleRaw) {
-                        ForEach(SleepChartStyle.allCases) { style in
-                            Text(style.label).tag(style.rawValue)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .tint(StrandPalette.accent)
-                    .accessibilityLabel("Sleep chart")
-                }
-                rowDivider
                 // Chrome accent colour — the links/buttons/selection tint only. The recovery/strain/sleep
                 // DATA colours follow "Chart colours" above, never this. Custom reveals a colour well.
                 FormRow(label: "Accent") {
@@ -1414,6 +1407,77 @@ struct SettingsView: View {
                             .accessibilityLabel("Custom accent colour")
                     }
                 }
+                #if os(iOS)
+                rowDivider   // #79: separator before App icon (inside #if so macOS keeps a single divider)
+                AppIconPicker { message in
+                    backupAlertTitle = String(localized: "Couldn't change the app icon")
+                    backupAlertMessage = message
+                    showBackupAlert = true
+                }
+                #endif
+            }
+        }
+    }
+
+    /// The display options few people change, folded away so the page opens on the ones they do.
+    private var moreAppearanceCard: some View {
+        StrandCard(padding: NoopMetrics.space5) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space4) {
+                Button {
+                    withAnimation(StrandMotion.interactive) { showMoreAppearance.toggle() }
+                } label: {
+                    HStack(spacing: NoopMetrics.space3) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("More options")
+                                .font(StrandFont.body)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                            Text("Presets, charts, motion, sky and background photo")
+                                .font(StrandFont.footnote)
+                                .foregroundStyle(StrandPalette.textTertiary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: NoopMetrics.space2)
+                        Image(systemName: "chevron.down")
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                            .rotationEffect(.degrees(showMoreAppearance ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(Text(showMoreAppearance ? "Expanded" : "Collapsed"))
+                if showMoreAppearance {
+                    VStack(spacing: NoopMetrics.space2) {
+                // Theme presets — one-tap bundles coordinating accent + chart world + backdrop + card
+                // opacity. Derived (no stored value): tweaking any control below flips this to Custom.
+                FormRow(label: "Preset") {
+                    Picker("Preset", selection: themePresetBinding) {
+                        ForEach(ThemePreset.allCases) { p in
+                            Text(p.label).tag(p)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(StrandPalette.accent)
+                    .accessibilityLabel("Theme preset")
+                }
+                rowDivider
+                FormRow(label: "Sleep chart") {
+                    // Classic = the per-stage timeline rows (default). Filled/Ribbon = the WHOOP-style
+                    // single stepped hypnogram, filled to the baseline or as a slim band. Display-only —
+                    // same stages either way; falls back to Classic on a night with no timestamped segments.
+                    Picker("Sleep chart", selection: $sleepChartStyleRaw) {
+                        ForEach(SleepChartStyle.allCases) { style in
+                            Text(style.label).tag(style.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(StrandPalette.accent)
+                    .accessibilityLabel("Sleep chart")
+                }
                 rowDivider
                 // Trend chart style (line vs bar). Display-only: flips the Trends tab's charts between the
                 // gradient line + area and value-ramp bars. The plotted data is identical either way.
@@ -1428,22 +1492,23 @@ struct SettingsView: View {
                     .tint(StrandPalette.accent)
                     .accessibilityLabel("Trend chart style")
                 }
+                rowDivider
                 #if os(iOS)
-                rowDivider   // #79: separator before App icon (inside #if so macOS keeps a single divider)
-                FormRow(label: "App icon") {
-                    Picker("App icon", selection: $useNavyIcon) {
-                        Text("Default").tag(false)
-                        Text("Navy").tag(true)
+                // #1841: the same preference Android drives its own bar with, by name and meaning. Here
+                // the SYSTEM owns the behaviour — iOS 26 minimises the tab bar to a pill on scroll rather
+                // than sliding it away — so this asks for the platform's reading of the intent rather
+                // than reproducing ours. Below iOS 26 the modifier is inert and the row simply does
+                // nothing, which is why it is not offered there.
+                if #available(iOS 26.0, *) {
+                    FormRow(label: "Hide bar when scrolling") {
+                        Toggle("", isOn: $bottomBarAutoHide)
+                            .labelsHidden()
+                            .tint(StrandPalette.accent)
+                            .accessibilityLabel("Hide bar when scrolling")
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .tint(StrandPalette.accent)
-                    .accessibilityLabel("App icon")
-                    .onChangeCompat(of: useNavyIcon) { applyAppIcon($0) }
+                    rowDivider
                 }
                 #endif
-
-                rowDivider
                 // MARK: Reduce motion in NOOP — pose every looping animation still and stop the tilt
                 // sensor, WITHOUT requiring system Low Power Mode. Off by default; system Reduce Motion
                 // and Low Power Mode already force the same behaviour, this is the third, in-app signal.
@@ -1522,31 +1587,11 @@ struct SettingsView: View {
 
                 rowDivider
                 backgroundImageControls
+                    }
+                }
             }
         }
     }
-
-    #if os(iOS)
-    /// Apply the alternate-icon choice. Runs on the main actor (UIKit requirement) and tolerates the
-    /// no-op cases (already-set, unsupported); on failure it surfaces the error and reverts the toggle
-    /// so the control never disagrees with what's actually on the Home Screen.
-    private func applyAppIcon(_ useNavy: Bool) {
-        Task { @MainActor in
-            let target = useNavy ? "AppIcon-Navy" : nil
-            // No-op if iOS already shows the requested icon (avoids a needless system prompt).
-            guard UIApplication.shared.supportsAlternateIcons,
-                  UIApplication.shared.alternateIconName != target else { return }
-            do {
-                try await UIApplication.shared.setAlternateIconName(target)
-            } catch {
-                useNavyIcon = !useNavy
-                backupAlertTitle = String(localized: "Couldn't change the app icon")
-                backupAlertMessage = error.localizedDescription
-                showBackupAlert = true
-            }
-        }
-    }
-    #endif
 
     // MARK: - Strap
 
@@ -1613,7 +1658,7 @@ struct SettingsView: View {
                         Task {
                             let extra = await DebugDataDiagnostics.dynamicLines(repo: model.repo)
                             FileExport.exportText(live.exportableLogText(extraHeaderLines: extra),
-                                                  suggestedName: FileExport.timestampedName("noop-strap-log", ext: "txt"))
+                                                  suggestedName: FileExport.timestampedName("yoop-strap-log", ext: "txt"))
                         }
                     }
                     .buttonStyle(.plain).font(StrandFont.mono).foregroundStyle(StrandPalette.accent)
@@ -2022,60 +2067,47 @@ struct SettingsView: View {
     /// #2463: the opt-in Glance layout (`GlanceLayoutPrefs`).
     @AppStorage(GlanceLayoutPrefs.enabledKey) private var glanceLayoutEnabled = false
     @AppStorage(GlanceLayoutPrefs.experimentalKey) private var glanceExperimentalEnabled = false
-    private var liquidTodayCard: some View {
-        SettingsSection(
-            icon: "drop.fill",
-            title: "Experimental · Liquid Today",
-            blurb: "A redesigned Today screen in the new liquid language: the scores as living liquid, a time-of-day sky, and a calmer layout. Same numbers, new look."
-        ) {
+    private var todayLayoutCard: some View {
+        SettingsSection(icon: "circle.grid.3x3.fill", title: "Today screen") {
             VStack(alignment: .leading, spacing: NoopMetrics.rowSpacing) {
                 Toggle(isOn: $liquidTodayEnabled) {
-                    Text("Liquid Today (prototype)")
+                    Text("New Today design")
                         .font(StrandFont.subhead)
                         .foregroundStyle(StrandPalette.textPrimary)
                 }
                 .toggleStyle(.switch)
                 .tint(StrandPalette.accent)
-                Text("Replaces the Today tab with the prototype redesign. Turn it off any time to return to the classic dashboard. Reads the same live data from your strap.")
+                Text("Turn off to go back to the classic dashboard. The numbers are the same.")
                     .font(StrandFont.caption)
                     .foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// #2463 Glance: Today laid out to read at a glance, every score and vital opening its data, plus the
-    /// strap setup guide. Presentation only; nothing it shows is computed differently.
-    private var glanceLayoutCard: some View {
-        SettingsSection(
-            icon: "circle.grid.3x3.fill",
-            title: "Glance layout",
-            blurb: "Today reads at a glance: your scores with the day's summary and Effort target, stress, a Health Monitor of your vitals, training load and a timeline of the day. Tap any score or vital to open what is behind it."
-        ) {
-            VStack(alignment: .leading, spacing: NoopMetrics.rowSpacing) {
-                Toggle(isOn: $glanceLayoutEnabled) {
-                    Text("Glance layout")
-                        .font(StrandFont.subhead)
-                        .foregroundStyle(StrandPalette.textPrimary)
-                }
-                .toggleStyle(.switch)
-                .tint(StrandPalette.accent)
-                Text("Applies to the Liquid Today screen. Same numbers as the classic layout, arranged differently.")
-                    .font(StrandFont.caption)
-                    .foregroundStyle(StrandPalette.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if glanceLayoutEnabled {
-                    Toggle(isOn: $glanceExperimentalEnabled) {
-                        Text("Experimental: Energy estimate")
+                // #2463 Glance is a layout of the new design, so it is only offered with it on.
+                if liquidTodayEnabled {
+                    rowDivider
+                    Toggle(isOn: $glanceLayoutEnabled) {
+                        Text("Glance layout")
                             .font(StrandFont.subhead)
                             .foregroundStyle(StrandPalette.textPrimary)
                     }
                     .toggleStyle(.switch)
                     .tint(StrandPalette.accent)
-                    Text("Adds an Energy estimate to Today: a rough rule of thumb from your Charge, time awake, stress and Effort. It is not validated.")
+                    Text("Scores, vitals and your day on one screen. Tap any of them to open it.")
                         .font(StrandFont.caption)
                         .foregroundStyle(StrandPalette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if glanceLayoutEnabled {
+                        Toggle(isOn: $glanceExperimentalEnabled) {
+                            Text("Experimental: Energy estimate")
+                                .font(StrandFont.subhead)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                        }
+                        .toggleStyle(.switch)
+                        .tint(StrandPalette.accent)
+                        Text("Adds an Energy estimate to Today: a rough rule of thumb from your Charge, time awake, stress and Effort. It is not validated.")
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
@@ -2578,7 +2610,7 @@ struct SettingsView: View {
         ) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 10) {
-                    Text("NOOP")
+                    Text(verbatim: "Yoop")
                         .font(StrandFont.title2)
                         .foregroundStyle(StrandPalette.textPrimary)
                     StatePill("v\(bundleVersionString)", tone: .neutral, showsDot: false)
@@ -2779,8 +2811,8 @@ struct SettingsView: View {
                         .foregroundStyle(StrandPalette.textTertiary)
                 }
 
-                // Project home — NOOP's code, releases, issues and wiki live on GitHub.
-                Link(destination: URL(string: "https://github.com/ryanbr/noop")!) {
+                // Project home — Yoop's code, releases, issues and wiki live on GitHub.
+                Link(destination: URL(string: "https://github.com/andremiliano/yoop")!) {
                     HStack(spacing: 10) {
                         Image(systemName: "chevron.left.forwardslash.chevron.right")
                             .foregroundStyle(StrandPalette.accent)

@@ -274,11 +274,11 @@ struct LiveView: View {
 
     private var connectionPill: some View {
         // Distinguish a GENUINE encrypted bond from the 5/MG live-HR shortcut that flips `bonded` true
-        // over the unbonded standard profile (#69): green "Bonded · streaming" only when encryptedBond,
-        // amber "Live HR (not fully paired)" otherwise. The pairingHintBanner below gives the how-to.
+        // over the unbonded standard profile (#69): green "Connected" only when encryptedBond,
+        // amber "Heart rate only" otherwise. The pairingHintBanner below gives the how-to.
         let (label, color): (String, Color) =
-            (activeConnection && live.encryptedBond) ? (String(localized: "Bonded · streaming"), StrandPalette.accent)
-            : activeConnection ? (String(localized: "Live HR (not fully paired)"), StrandPalette.statusWarning)
+            (activeConnection && live.encryptedBond) ? (String(localized: "Connected"), StrandPalette.accent)
+            : activeConnection ? (String(localized: "Heart rate only"), StrandPalette.statusWarning)
             : ringStreaming ? (String(localized: "Streaming"), StrandPalette.accent)
             : live.connected ? (String(localized: "Connected"), StrandPalette.statusWarning)
             : live.encryptedBond ? (String(localized: "Paired · idle"), StrandPalette.statusWarning)
@@ -1153,7 +1153,7 @@ private struct LiveSignalTrustRail: View {
     }
 
     private var syncDetail: String {
-        if let err = live.lastSyncError { return err }
+        if let err = live.lastSyncError { return NSLocalizedString(err, comment: "") }
         if live.backfilling { return String(localized: "\(live.decodedChunksThisSession) decoded, \(live.consoleChunksThisSession) console") }
         return live.lastSyncedAt == nil ? String(localized: "No completed offload yet") : String(localized: "Last offload completed")
     }
@@ -1375,7 +1375,7 @@ private struct LiveLogCard: View {
             // which button someone pressed changed what a triager received.
             let extra = await DebugDataDiagnostics.dynamicLines(repo: model.repo)
             FileExport.exportText(live.exportableLogText(extraHeaderLines: extra),
-                                  suggestedName: FileExport.timestampedName("noop-strap-log", ext: "txt"))
+                                  suggestedName: FileExport.timestampedName("yoop-strap-log", ext: "txt"))
         }
     }
 }

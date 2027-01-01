@@ -87,7 +87,7 @@ enum DebugExport {
         let info = Bundle.main.infoDictionary ?? [:]
         let pi = ProcessInfo.processInfo
         var lines = [
-            "NOOP \(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))",
+            "Yoop \(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))",
             "OS \(pi.operatingSystemVersionString)",
             "Exported \(Date().formatted(.iso8601)) | time zone \(TimeZone.current.identifier) | locale \(Locale.current.identifier)",
             "Active strap: \(repo.activeDeviceDisplayName() ?? "none")",

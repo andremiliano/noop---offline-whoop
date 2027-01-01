@@ -389,10 +389,17 @@ struct AutomationsView: View {
                     HStack {
                         Text("Open Rhythm").font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
                         Spacer()
+                        #if os(iOS)
+                        // Pushed, not routed: the router presents from the tab shell, which cannot while this
+                        // screen is itself inside a sheet (Settings opened from Today).
+                        NavigationLink { RhythmHost() } label: { Label("Open", systemImage: "waveform.path") }
+                            .buttonStyle(.bordered).tint(StrandPalette.accent)
+                        #else
                         Button {
                             router.openRhythm()
                         } label: { Label("Open", systemImage: "waveform.path") }
                         .buttonStyle(.bordered).tint(StrandPalette.accent)
+                        #endif
                     }
                     .frame(minHeight: 42).padding(.vertical, 4)
                 }

@@ -131,7 +131,7 @@ final class LiveActivityController {
             // switch). Silent until now, which left "nothing shows" with nothing in the log to say why.
             if !refusalLogged, workout != nil {
                 refusalLogged = true
-                log("not started: iOS has Live Activities switched off for NOOP (Settings > NOOP > Live Activities)")
+                log("not started: iOS has Live Activities switched off for Yoop (Settings > Yoop > Live Activities)")
             }
             return
         }
@@ -143,7 +143,7 @@ final class LiveActivityController {
             shownState = nil
             startedAt = nil
             log((Self.listed(activity) == .ended ? "ended by iOS" : "gone from the Lock Screen (dismissed)")
-                + "; started again when NOOP is next on screen")
+                + "; started again when Yoop is next on screen")
         }
         // Re-adopt an activity that outlived a previous app session. ActivityKit keeps Live Activities
         // alive across launches/relaunches, but a fresh controller starts with `activity == nil`, so

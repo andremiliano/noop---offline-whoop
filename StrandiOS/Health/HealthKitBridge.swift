@@ -1238,7 +1238,7 @@ final class HealthKitBridge: ObservableObject {
         // banks HR under a registry id, so reading only `noopDeviceId` silently misses it.
         let buckets = await repo.hrBuckets(from: windowStart, to: nowTs, bucketSeconds: 60)
         guard !buckets.isEmpty else {
-            heartRateWriteStatus = "Heart rate not written: NOOP has no strap heart rate since \(Date(timeIntervalSince1970: TimeInterval(windowStart)).formatted(date: .abbreviated, time: .shortened))."
+            heartRateWriteStatus = "Heart rate not written: Yoop has no strap heart rate since \(Date(timeIntervalSince1970: TimeInterval(windowStart)).formatted(date: .abbreviated, time: .shortened))."
             return
         }
 
@@ -1365,7 +1365,7 @@ final class HealthKitBridge: ObservableObject {
         var lines = ["\(workouts.count) workouts in Health since \(f.string(from: start)) (all sources):"]
         if workouts.isEmpty {
             // Health answers an unreadable type with an empty list, not an error, so zero is ambiguous.
-            lines.append("0 can also mean NOOP may not READ workouts: Health > Sharing > Apps > NOOP, or the phone was locked.")
+            lines.append("0 can also mean Yoop may not READ workouts: Health > Sharing > Apps > Yoop, or the phone was locked.")
         }
         for w in workouts {
             let src = w.sourceRevision.source
@@ -1496,7 +1496,7 @@ final class HealthKitBridge: ObservableObject {
             }
         }
         defer { Task { await auditWorkouts() } }
-        workoutWriteStatus = "Workouts: \(rows.count) in NOOP, \(existing.count) already in Health, \(writeIdx.count) written, \(removal)."
+        workoutWriteStatus = "Workouts: \(rows.count) in Yoop, \(existing.count) already in Health, \(writeIdx.count) written, \(removal)."
         guard !writeIdx.isEmpty else { return }
 
         for row in writeIdx.map({ rows[$0] }) {

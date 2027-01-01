@@ -73,6 +73,7 @@ enum NoopScratch {
         "noop-settings-", "noop-manifest-", "noop-import-", "noop-health-", "noop-xiaomi-",
         "noop-export-", "noop-recap-", "noop-5mg-raw-", "noop-strap-log-", "noop-raw-sensors-",
         "noop-route-",
+        "yoop-export-", "yoop-recap-", "yoop-strap-log-", "yoop-route-",
     ]
 
     /// Legacy flat scratch NOOP wrote before it owned a folder, by exact name.

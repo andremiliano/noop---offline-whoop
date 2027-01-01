@@ -9,7 +9,27 @@ final class AppLanguageTests: XCTestCase {
 
     func testChineseCatalogTagIsSupported() {
         XCTAssertEqual(AppLanguage.resolve("zh"), .chinese)
-        XCTAssertEqual(AppLanguage.chinese.autonym, "中文")
+        XCTAssertEqual(AppLanguage.chinese.autonym, "简体中文")
+        XCTAssertEqual(AppLanguage.resolve("zh-Hant"), .traditionalChinese)
+        XCTAssertEqual(AppLanguage.resolve("ru"), .russian)
+    }
+
+    func testLocaleKeepsTheScriptAndTakesTheDeviceRegion() {
+        func id(_ language: String, _ region: String?) -> String {
+            AppLanguage.locale(bundleLanguage: language, region: region).identifier
+        }
+        XCTAssertEqual(id("zh-Hant", "US"), "zh-Hant_US")
+        XCTAssertEqual(id("zh-Hans", "TW"), "zh-Hans_TW")
+        XCTAssertEqual(id("pt-PT", "GB"), "pt_GB")
+        XCTAssertEqual(id("en", "DE"), "en_DE")
+        XCTAssertEqual(id("zh-Hant", nil), "zh-Hant")
+    }
+
+    /// Every language the app is translated into can be chosen in the app.
+    func testPickerOffersEveryTranslatedLanguage() {
+        let offered = Set(AppLanguage.allCases.map { $0 == .chinese ? "zh-Hans" : $0.rawValue })
+        let translated = Set(Bundle.main.localizations).subtracting(["Base"])
+        XCTAssertEqual(translated.subtracting(offered), [])
     }
 
     func testItalianCatalogTagIsSupported() {

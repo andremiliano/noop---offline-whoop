@@ -160,7 +160,7 @@ enum UpdateWatch {
             // still consume the day's slot. Stamping only on success would retry every launch for as long
             // as GitHub is unreachable, which is the one shape a background check must never take.
             d.set(now.timeIntervalSince1970, forKey: Keys.lastCheckedAt)
-            guard let release = await UpdateChecker.fetchLatest() else { return }
+            guard let release = await UpdateChecker.fetchLatest(installedVersion: currentVersion) else { return }
             guard UpdateAvailability.shouldPost(latest: release.version,
                                                 current: currentVersion,
                                                 lastPostedVersion: d.string(forKey: Keys.lastPostedVersion))

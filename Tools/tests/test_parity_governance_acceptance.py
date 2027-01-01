@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date, timedelta
 from fnmatch import fnmatchcase
 from pathlib import Path
 from unittest import mock
@@ -362,7 +363,7 @@ class GovernanceRatchetTests(unittest.TestCase):
             "identity": identity, "platform": identity.split("\0", 1)[0],
             "identity_sha256": parity_ledger._canonical_sha256(identity),
             "issue": issue, "reason": "Time-boxed synthetic experiment awaiting its parity implementation.",
-            "expires_on": "2026-12-31",
+            "expires_on": (date.today() + timedelta(days=30)).isoformat(),
         }]}
 
     def stale_base_repair_fixture(self) -> tuple[Path, str]:
@@ -402,7 +403,7 @@ class GovernanceRatchetTests(unittest.TestCase):
                 "identity": "swift\0Engine.swift::trial/0#1", "platform": "swift",
                 "identity_sha256": parity_ledger._canonical_sha256("swift\0Engine.swift::trial/0#1"),
                 "issue": "bhelm/noop#78", "reason": "Time-boxed experiment awaiting parity decision.",
-                "expires_on": "2026-12-31",
+                "expires_on": (date.today() + timedelta(days=30)).isoformat(),
             }],
         }
         parity_ratchet._validate_dispositions(experimental, "fixture")

@@ -9,7 +9,7 @@ final class BackupSyncTests: XCTestCase {
     func testNameRoundTripsToUtcSecond() {
         let ms = 1_782_000_000_000 // a whole-second instant (UTC)
         let name = BackupSync.snapshotName(ms)
-        XCTAssertTrue(name.hasPrefix("noop-backup-"))
+        XCTAssertTrue(name.hasPrefix("yoop-backup-"))
         XCTAssertTrue(name.hasSuffix(".noopbak"))
         XCTAssertEqual(BackupSync.snapshotTimeMs(name), ms) // second-resolution round-trip
     }
@@ -170,5 +170,14 @@ final class BackupSyncTests: XCTestCase {
         // One definition: the screen and `restoreListHealth`'s dump must never disagree.
         XCTAssertTrue(FolderBackup.isICloudPath("/Users/x/Library/Mobile Documents/com~apple~CloudDocs/NOOP"))
         XCTAssertFalse(FolderBackup.isICloudPath("/var/mobile/Containers/Data/Application/U/Documents/Backups"))
+    }
+
+    /// The rename must not orphan what is already in the folder: old names still count as snapshots, sort by
+    /// their time among the new ones, and are the first to go when over the limit.
+    func testSnapshotsFromBeforeTheRenameAreStillOurs() {
+        let old = "noop-backup-20260710-093000.noopbak", new = "yoop-backup-20260711-093000.noopbak"
+        XCTAssertEqual(BackupSync.latestSnapshot([new, old]), new)
+        XCTAssertEqual(BackupSync.snapshotsNewestFirst([old, new]), [new, old])
+        XCTAssertEqual(BackupSync.snapshotsToPrune([new, old], keep: 1), [old])
     }
 }

@@ -2900,177 +2900,177 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP"
+            "value" : "Yoop"
           }
         }
       }
     },
     "NOOP Score" : {
       "localizations" : {
-        "de" : {
+        "en": {"stringUnit": {"state": "translated", "value": "Yoop Score"}}, "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP-Wert"
+            "value" : "Yoop-Wert"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puntuación NOOP"
+            "value" : "Puntuación Yoop"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Score NOOP"
+            "value" : "Score Yoop"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Punteggio NOOP"
+            "value" : "Punteggio Yoop"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wynik NOOP"
+            "value" : "Wynik Yoop"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pontuação NOOP"
+            "value" : "Pontuação Yoop"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Оценка NOOP"
+            "value" : "Оценка Yoop"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP 分数"
+            "value" : "Yoop 分数"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP 分數"
+            "value" : "Yoop 分數"
           }
         }
       }
     },
     "NOOP Scores" : {
       "localizations" : {
-        "de" : {
+        "en": {"stringUnit": {"state": "translated", "value": "Yoop Scores"}}, "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP-Werte"
+            "value" : "Yoop-Werte"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puntuaciones NOOP"
+            "value" : "Puntuaciones Yoop"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scores NOOP"
+            "value" : "Scores Yoop"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Punteggi NOOP"
+            "value" : "Punteggi Yoop"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wyniki NOOP"
+            "value" : "Wyniki Yoop"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pontuações NOOP"
+            "value" : "Pontuações Yoop"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Оценки NOOP"
+            "value" : "Оценки Yoop"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP 各项分数"
+            "value" : "Yoop 各项分数"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NOOP 各項分數"
+            "value" : "Yoop 各項分數"
           }
         }
       }

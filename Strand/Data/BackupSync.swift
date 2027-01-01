@@ -21,7 +21,10 @@ enum BackupSync {
     /// in behind the same UI/logic without changing the snapshot scheme.
     enum Destination { case folder /* , googleDrive */ }
 
-    static let prefix = "noop-backup-"
+    static let prefix = "yoop-backup-"
+    /// What snapshots were called before the app was renamed. Still recognised, so the folder's older ones
+    /// stay listed, count as the latest backup and are tidied up like the rest.
+    static let legacyPrefix = "noop-backup-"
     static let suffix = ".noopbak"
 
     // MARK: - Pure helpers (unit-tested; mirror Android BackupSync)
@@ -51,14 +54,15 @@ enum BackupSync {
         return f
     }
 
-    /// Canonical snapshot filename for an instant (ms since epoch): `noop-backup-YYYYMMDD-HHMMSS.noopbak` (UTC).
+    /// Canonical snapshot filename for an instant (ms since epoch): `yoop-backup-YYYYMMDD-HHMMSS.noopbak` (UTC).
     static func snapshotName(_ epochMs: Int) -> String {
         prefix + stampFormatter().string(from: Date(timeIntervalSince1970: Double(epochMs) / 1000.0)) + suffix
     }
 
     /// The UTC instant (ms) encoded in a snapshot filename, or nil if `name` is not one of ours.
     static func snapshotTimeMs(_ name: String) -> Int? {
-        guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return nil }
+        guard let prefix = [prefix, legacyPrefix].first(where: name.hasPrefix), name.hasSuffix(suffix)
+        else { return nil }
         let stamp = String(name.dropFirst(prefix.count).dropLast(suffix.count))
         guard let d = stampFormatter().date(from: stamp) else { return nil }
         return Int((d.timeIntervalSince1970 * 1000.0).rounded())

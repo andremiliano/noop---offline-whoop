@@ -1523,6 +1523,7 @@ struct TodayView: View {
                 // without tinting the rest of the dashboard. The day-cycle scene wash caps at ~0.42 opacity
                 // and fades top-down with a bottom dark scrim, no glow, so the white ring numbers + labels
                 // stay crisp and high-contrast.
+                RenameNoticeCard()
                 // A workout NOOP added by itself, until the wearer has looked at it.
                 AutoWorkoutCard()
                 // The same full order/visibility registry as Liquid Today and Android. Every editor row maps
@@ -5678,7 +5679,7 @@ private struct StrapSyncRow: View {
                                     : StrandPalette.textTertiary)
                     Spacer()
                     if let error = live.lastSyncError {
-                        Text(error)
+                        Text(NSLocalizedString(error, comment: ""))
                             .font(StrandFont.captionNumber)
                             .foregroundStyle(StrandPalette.statusWarning)
                             .multilineTextAlignment(.trailing)

@@ -46,4 +46,18 @@ final class SettingsDisclosureDefaultsTests: XCTestCase {
         XCTAssertEqual(SettingsPage.holding(key: HydrationStore.enabledKey), .features)
         XCTAssertNil(SettingsPage.holding(key: "unknown"))
     }
+
+    func testSearchFindsEveryPageAndMatchesWordsInAnyOrder() {
+        for page in SettingsPage.allCases {
+            XCTAssertTrue(SettingsSearch.matches(page.name).contains { $0.place == .page(page) }, page.name)
+        }
+        let hits = [SettingsSearch.Hit(name: "Max heart rate", place: .page(.profile)),
+                    SettingsSearch.Hit(name: "Heart colours", place: .page(.appearance)),
+                    SettingsSearch.Hit(name: "Síri", place: .alarms)]
+        XCTAssertEqual(SettingsSearch.matches("heart", in: hits).map(\.name), ["Heart colours", "Max heart rate"])
+        XCTAssertEqual(SettingsSearch.matches("rate max", in: hits).map(\.name), ["Max heart rate"])
+        XCTAssertEqual(SettingsSearch.matches("siri", in: hits).count, 1)
+        XCTAssertTrue(SettingsSearch.matches("  ", in: hits).isEmpty)
+        XCTAssertEqual(Set(SettingsSearch.all).count, SettingsSearch.all.count, "the same row listed twice")
+    }
 }

@@ -529,12 +529,12 @@ public final class LiveState: ObservableObject {
     /// gates buzz, alarms, double-tap and history sync. LiveView has drawn this line since #69; this
     /// shared label (sidebar + Settings) had not, so the two screens disagreed about the same link.
     public var connectionStatusLabel: String {
-        if connected && encryptedBond { return "Bonded · streaming" }
-        if connected && bonded { return "Live HR (not fully paired)" }
-        if connected { return "Connected" }
-        if encryptedBond { return "Bonded · idle" }
+        if connected && encryptedBond { return String(localized: "Connected") }
+        if connected && bonded { return String(localized: "Heart rate only") }
+        if connected { return String(localized: "Pairing…") }
+        if encryptedBond { return String(localized: "Paired, not connected") }
         // No `bonded`-only idle arm: without an encrypted bond there was never a pairing to be idle from.
-        return "Disconnected"
+        return String(localized: "Disconnected")
     }
     /// True when the link is up with a REAL encrypted bond → status reads green. A live-HR-only link is
     /// amber via [connectionStatusIsIdle]: it works, but every pairing-gated feature is unavailable.
@@ -945,7 +945,7 @@ public final class LiveState: ObservableObject {
         #else
         let osName = "macOS"
         #endif
-        var header = "NOOP strap log (scheduled export) — \(osName)\nApp: \(Self.appIdentityLine)\n\(osName): "
+        var header = "Yoop strap log (scheduled export) — \(osName)\nApp: \(Self.appIdentityLine)\n\(osName): "
             + ProcessInfo.processInfo.operatingSystemVersionString + "\n"
         // #453: the BODY is scrubbed as it is appended, but these header lines come from the diagnostics
         // block and never pass through that path - and they carry device ids, which embed a BLE address
@@ -1189,7 +1189,7 @@ public final class LiveState: ObservableObject {
         #else
         let osName = "macOS"
         #endif
-        var header = "NOOP strap log - \(osName)\nApp: \(Self.appIdentityLine)\n\(osName): "
+        var header = "Yoop strap log - \(osName)\nApp: \(Self.appIdentityLine)\n\(osName): "
             + ProcessInfo.processInfo.operatingSystemVersionString + "\n"
         #if os(iOS)
         let diagLines = IOSDiagnostics.capture().summaryLines()

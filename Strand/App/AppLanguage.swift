@@ -16,7 +16,9 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     case italian = "it"
     case portuguese = "pt-PT"
     case polish = "pl"
+    case russian = "ru"
     case chinese = "zh"
+    case traditionalChinese = "zh-Hant"
 
     static let storageKey = "noop.appLanguage"
 
@@ -34,7 +36,9 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .italian:    return "Italiano"
         case .portuguese: return "Português"
         case .polish:     return "Polski"
-        case .chinese:    return "中文"
+        case .russian:    return "Русский"
+        case .chinese:    return "简体中文"
+        case .traditionalChinese: return "繁體中文"
         }
     }
 
@@ -56,11 +60,18 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     /// This deliberately follows `Bundle`, not the pending picker value, so changing the setting cannot
     /// produce a half-new/half-old UI before the requested reopen.
     static var activeLocale: Locale {
-        let bundleLanguage = Bundle.main.preferredLocalizations.first ?? "en"
-        let language = bundleLanguage.split(separator: "-").first.map(String.init) ?? bundleLanguage
+        locale(bundleLanguage: Bundle.main.preferredLocalizations.first ?? "en",
+               region: Locale.autoupdatingCurrent.region?.identifier)
+    }
+
+    static func locale(bundleLanguage: String, region: String?) -> Locale {
+        // `pt-PT` gives its region up to the device's, but `zh-Hant` keeps its script: without it SwiftUI
+        // guessed the script from the region and mixed Simplified text into a Traditional app.
+        let parts = bundleLanguage.split(separator: "-").map(String.init)
+        let language = parts.prefix(parts.count > 1 && parts[1].count == 4 ? 2 : 1).joined(separator: "-")
         // Preserve the device's regional conventions (24-hour clock, date order, decimal separator) while
         // taking month/weekday words from the app language: English on a German device becomes `en_DE`.
-        if let region = Locale.autoupdatingCurrent.region?.identifier {
+        if let region {
             return Locale(identifier: "\(language)_\(region)")
         }
         return Locale(identifier: language)

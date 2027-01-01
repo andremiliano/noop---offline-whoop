@@ -103,12 +103,15 @@ struct WhatsNewView: View {
         }
     }
 
+    /// The notes were written as NOOP and the data stays identical to Android's; only what is drawn is renamed.
+    static func renamed(_ note: String) -> String { note.replacingOccurrences(of: "NOOP", with: "Yoop") }
+
     private func releaseCard(_ release: AppChangelog.Release, isLatest: Bool = false) -> some View {
         NoopCard(tint: isLatest ? StrandPalette.accent : nil) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     SourceBadge("v\(release.version)")
-                    Text(release.title).font(StrandFont.headline)
+                    Text(Self.renamed(release.title)).font(StrandFont.headline)
                         .foregroundStyle(StrandPalette.textPrimary)
                     Spacer()
                     Text(release.date).font(StrandFont.caption)
@@ -118,7 +121,7 @@ struct WhatsNewView: View {
                     HStack(alignment: .top, spacing: 8) {
                         Circle().fill(StrandPalette.accent).frame(width: 5, height: 5)
                             .padding(.top, 7)
-                        Text(item).font(StrandFont.subhead)
+                        Text(Self.renamed(item)).font(StrandFont.subhead)
                             .foregroundStyle(StrandPalette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

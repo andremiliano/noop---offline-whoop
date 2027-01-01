@@ -28,7 +28,7 @@ final class UpdateChecker: ObservableObject {
 
     @Published var state: State = .idle
 
-    private static let endpoint = URL(string: "https://api.github.com/repos/ryanbr/noop/releases/latest")!
+    private static let endpoint = URL(string: "https://api.github.com/repos/andremiliano/yoop/releases/latest")!
 
     /// One release read. Shared by the button and the automatic check (#1659) so there is exactly one
     /// copy of the endpoint, the headers and the parsing — a second copy is how the two would drift into
@@ -39,12 +39,15 @@ final class UpdateChecker: ObservableObject {
         let notes: String
     }
 
-    static func fetchLatest() async -> Release? {
+    static func fetchLatest(installedVersion: String) async -> Release? {
         do {
             var req = URLRequest(url: Self.endpoint, timeoutInterval: 12)
             req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             let (data, resp) = try await URLSession.shared.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+            let status = (resp as? HTTPURLResponse)?.statusCode
+            // GitHub answers 404 when a repository has published no release: nothing newer exists.
+            if status == 404 { return Release(version: installedVersion, url: Self.endpoint, notes: "") }
+            guard status == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let tag = json["tag_name"] as? String,
                   let urlString = json["html_url"] as? String,
@@ -60,7 +63,7 @@ final class UpdateChecker: ObservableObject {
         guard state != .checking else { return }
         state = .checking
         Task {
-            guard let release = await Self.fetchLatest() else {
+            guard let release = await Self.fetchLatest(installedVersion: currentVersion) else {
                 state = .failed
                 return
             }

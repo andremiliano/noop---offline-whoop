@@ -1,8 +1,14 @@
-# Yoop
+# Yoop - offline WHOOP companion app for iPhone and Mac
 
-Yoop is an iPhone and Mac app that reads a WHOOP 4.0, 5.0 or MG strap over Bluetooth and works out recovery, effort, sleep and heart rate variability on your own device. There is no account, no Yoop server and no analytics.
+<img src="StrandiOS/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png" width="96" alt="Yoop app icon: a white Y inside three coloured arcs">
 
-It is a fork of [NOOP](https://github.com/ryanbr/noop) and is built on the work of [NOOP's contributors](https://github.com/ryanbr/noop/graphs/contributors). The full NOOP history is in this repository. The app itself still shows the name NOOP.
+Yoop reads a WHOOP 4.0, WHOOP 5.0 or WHOOP MG strap over Bluetooth and works out recovery, strain (Effort), sleep stages, resting heart rate and heart rate variability (HRV) on your own iPhone or Mac. There is no account, no subscription, no Yoop server and no analytics. The source code is public.
+
+It is a fork of [NOOP](https://github.com/ryanbr/noop) and is built on the work of [NOOP's contributors](https://github.com/ryanbr/noop/graphs/contributors). The full NOOP history is in this repository, and parts of the code still use the NOOP name.
+
+## Which straps work
+
+WHOOP 4.0, WHOOP 5.0 and WHOOP MG. Yoop is used every day with a WHOOP 5.0, and the WHOOP 4.0 and MG support comes from NOOP. Some readings depend on the strap: the app says so where a model does not provide one.
 
 ## What is different from NOOP
 
@@ -12,6 +18,7 @@ It is a fork of [NOOP](https://github.com/ryanbr/noop) and is built on the work 
 - A shorter daily summary and a more direct Ask Coach.
 - New home screen and lock screen widgets, including steps.
 - European Portuguese.
+- A choice of app icons.
 - Charts scroll with the page. Press and hold to read a value.
 - Changes to several calculations, including sleep scores on short nights, Body Age and workout steps.
 
@@ -19,7 +26,7 @@ These changes are in the iPhone and Mac code. Most of them are not in the Androi
 
 ## Your data
 
-Readings are stored in a database on your device. Once a day the app checks GitHub for a new NOOP release. That sends no health data, and you can turn it off in Settings, About. Some optional features send data when you turn them on, such as the coach when you connect it to an outside AI service with your own key. [docs/PRIVACY_SECURITY.md](docs/PRIVACY_SECURITY.md) lists every network path.
+Readings are stored in a database on your device. Once a day the app checks GitHub for a new Yoop release. That sends no health data, and you can turn it off in Settings, About. Some optional features send data when you turn them on, such as the coach when you connect it to an outside AI service with your own key. [docs/PRIVACY_SECURITY.md](docs/PRIVACY_SECURITY.md) lists every network path.
 
 ## Build it
 
@@ -40,7 +47,7 @@ Open an issue here, not on NOOP, and say which strap, phone and iOS version you 
 
 ## Credits and license
 
-Yoop uses the same license as NOOP, the [PolyForm Noncommercial License 1.0.0](LICENSE). You can use, change and share it for non-commercial purposes. You cannot sell it.
+Yoop uses the same license as NOOP, the [PolyForm Noncommercial License 1.0.0](LICENSE). You can read, use, change and share the code for non-commercial purposes. You cannot sell it.
 
 Required Notice: Copyright 2026 NoopApp
 

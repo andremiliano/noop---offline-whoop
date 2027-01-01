@@ -93,7 +93,7 @@ struct ExportWorkoutRouteIntent: AppIntent {
             distanceM: newest.distanceM)
         // Named by the workout's start, matching the share sheet's `noop-route-<startTs>.<ext>` so the
         // same session exports to the same filename whichever path produced it.
-        let name = "noop-route-\(newest.startTs).\(format.rawValue)"
+        let name = "yoop-route-\(newest.startTs).\(format.rawValue)"
         // `.data` rather than a guessed media type: GPX and FIT have no system `UTType`, and the
         // receiving app keys off the extension. Declaring something more specific would be asserting
         // a type the system does not actually know.

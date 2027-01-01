@@ -598,7 +598,7 @@ enum DataBackup {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        return "NOOP-backup-\(f.string(from: Date())).noopbak"
+        return "Yoop-backup-\(f.string(from: Date())).noopbak"
     }
 
     private static func timestamp() -> String {

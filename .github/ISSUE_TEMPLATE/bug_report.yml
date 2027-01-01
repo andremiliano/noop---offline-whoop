@@ -12,13 +12,13 @@ body:
 
         ---
 
-        NOOP runs **entirely on your device** — there are no servers or accounts for us to check, so a bug is almost always diagnosed from your **strap log**. A report without one (and without an obvious repro) usually can't be investigated and may be closed asking for the log.
+        Yoop runs **entirely on your device** — there are no servers or accounts for us to check, so a bug is almost always diagnosed from your **strap log**. A report without one (and without an obvious repro) usually can't be investigated and may be closed asking for the log.
 
         **Please don't strip out the fields below.** "Live HR works but no data" alone has half a dozen different causes — the version, platform, strap model and log are how we tell which one you've actually hit. A few seconds filling this in saves a day of back-and-forth. 🙏
   - type: input
     id: version
     attributes:
-      label: NOOP version
+      label: Yoop version
       description: Settings → What's New, or the release tag (e.g. 2.0).
       placeholder: "2.0"
     validations:
@@ -44,7 +44,7 @@ body:
     id: strap
     attributes:
       label: WHOOP strap / Oura ring model
-      description: The model NOOP shows on the Devices screen for the device this report is about.
+      description: The model Yoop shows on the Devices screen for the device this report is about.
       options:
         - WHOOP 4.0
         - WHOOP 5.0
@@ -138,7 +138,7 @@ body:
     attributes:
       label: Before you submit
       options:
-        - label: I attached my exported NOOP .zip (not a screenshot of the Live screen). If my bug is a clearly reproducible UI issue I described exactly how to see it instead.
+        - label: I attached my exported Yoop .zip (not a screenshot of the Live screen). If my bug is a clearly reproducible UI issue I described exactly how to see it instead.
           required: true
         - label: I attached or pasted a strap log above — **or** my bug is a clearly reproducible UI issue that doesn't need one (e.g. a typo, a button that does nothing) and I've described exactly how to see it.
           required: true
