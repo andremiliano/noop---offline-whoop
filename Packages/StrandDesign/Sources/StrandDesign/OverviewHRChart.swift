@@ -134,8 +134,7 @@ public struct OverviewHRChart: View {
     /// against a stable anchor instead of compounding each frame.
     @State private var gestureAnchorDomain: ClosedRange<Date>? = nil
     #if os(iOS)
-    /// True while a touch scrub is engaged (the hold completed). Only used to fire the engage haptic
-    /// exactly once per scrub — the sequenced gesture can report `.second(true, nil)` more than once.
+    /// True while a touch scrub is engaged: fires the engage haptic once per scrub, and masks the older pan.
     @State private var scrubEngaged = false
     #endif
 
@@ -379,38 +378,6 @@ public struct OverviewHRChart: View {
         }
     }
 
-    #if os(iOS)
-    /// Touch-and-hold-then-drag scrub (#979 spin-off). The stationary hold (0.25 s within 8 pt) is the
-    /// gate that separates scrubbing from the pan drag (min 6 pt) and pinch that own immediate movement.
-    /// LongPressGesture reports no location, so the crosshair appears from the drag phase's coordinates —
-    /// in practice the first micro-movement of a held finger, which is immediate; the engage haptic marks
-    /// the mode switch the instant the hold lands. Drives the SAME `hoverX` the Mac pointer hover drives,
-    /// so the readout (crosshair + dot + tooltip) is byte-identical across input methods.
-    private var touchScrubGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.25, maximumDistance: 8)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-            .onChanged { value in
-                guard case .second(true, let drag) = value else { return }
-                if !scrubEngaged {
-                    scrubEngaged = true
-                    StrandHaptic.selection.play()
-                }
-                if let drag {
-                    // Non-animating transaction, same reason as hover (TrendChart #104 flicker).
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) { hoverX = drag.location.x }
-                }
-            }
-            .onEnded { _ in
-                scrubEngaged = false
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) { hoverX = nil }
-            }
-    }
-    #endif
-
     // MARK: Body
 
     /// Round wall-clock x-axis ticks for the visible domain, chosen by span.
@@ -434,9 +401,13 @@ public struct OverviewHRChart: View {
         .chartXAxis {
             // Manual ticks chosen by visible span (6h down to 1min), matching Android chartTimeTicks.
             // Swift Charts' .automatic(desiredCount:) doesn't guarantee per-minute ticks at deep zoom.
-            AxisMarks(values: xTicks) { _ in
+            // The format is explicit because the automatic one adds the full date once the window crosses
+            // midnight, and the labels then overlap.
+            let ticks = xTicks
+            let wholeHours = ticks.allSatisfy { Calendar.current.component(.minute, from: $0) == 0 }
+            AxisMarks(values: ticks) { _ in
                 AxisGridLine().foregroundStyle(StrandPalette.hairline.opacity(0.4))
-                AxisValueLabel().foregroundStyle(StrandPalette.textTertiary)
+                AxisValueLabel(format: wholeHours ? .dateTime.hour() : .dateTime.hour().minute()).foregroundStyle(StrandPalette.textTertiary)
                     .font(StrandFont.footnote)
             }
         }
@@ -475,9 +446,13 @@ public struct OverviewHRChart: View {
                 // affordance; cf. CompareView's touch-scrub note). Touch-and-hold claims the touch for
                 // scrubbing, then dragging moves the crosshair; lift clears it. Gating behind the hold is
                 // what keeps zoom/pan untouched: an immediate drag exceeds the hold's max distance and
-                // still pans (ZoomPanModifier), pinch still zooms, double-tap still resets. `.subviews`
-                // masks the gesture entirely on the call sites that don't opt in.
-                .gesture(touchScrubGesture, including: (touchScrub && showsHover) ? .all : .subviews)
+                // still pans (ZoomPanModifier), pinch still zooms, double-tap still resets. Off on the
+                // call sites that don't opt in.
+                .chartTouchScrub(Binding(get: { hoverX }, set: { x in
+                    if x != nil, !scrubEngaged { StrandHaptic.selection.play() }
+                    scrubEngaged = x != nil
+                    hoverX = x
+                }), enabled: touchScrub && showsHover)
                 #endif
             }
         }
@@ -569,7 +544,7 @@ public struct OverviewHRChart: View {
 /// draw ten 1-minute gridlines on a small card.
 ///
 /// Tick POSITIONS are the twin of Android `chartTimeTicks` (Charts.kt), thresholds included. The
-/// labels are not, and deliberately: Swift draws them with `AxisValueLabel()` in the viewer's locale,
+/// labels are not, and deliberately: Swift draws them with `AxisValueLabel` in the viewer's locale,
 /// where the Kotlin side formats "HH:mm" itself. So this returns dates and never formats a string.
 public func chartTimeTicks(start: Date, end: Date, calendar: Calendar = .current,
                            deepZoom: Bool = false) -> [Date] {
@@ -746,12 +721,58 @@ private struct ZoomPanModifier: ViewModifier {
         #else
         // #1342: mask the pan off while a scrub is engaged so a horizontal scrub no longer ALSO slides
         // the window (the pan is `.simultaneous`, so it otherwise co-recognises alongside the scrub).
+        if #available(iOS 18.0, *) {
+            return AnyView(measured.gesture(magnify)
+                .gesture(SidewaysPanGesture(
+                    changed: { dx in
+                        let base = anchor ?? current()
+                        if anchor == nil { anchor = base }
+                        apply(pan(base, dx, plotWidth, bounds))
+                    },
+                    ended: { anchor = nil }))
+                .simultaneousGesture(doubleTapReset))
+        }
         return AnyView(measured.gesture(magnify)
             .simultaneousGesture(drag, including: scrubActive() ? .subviews : .all)
             .simultaneousGesture(doubleTapReset))
         #endif
     }
 }
+
+#if os(iOS)
+/// A one-finger pan that only starts sideways. SwiftUI's own drag takes a swipe in any direction, so a
+/// vertical one that began on the chart did not scroll the page.
+@available(iOS 18.0, *)
+private struct SidewaysPanGesture: UIGestureRecognizerRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let v = pan.velocity(in: pan.view)
+            return abs(v.x) > abs(v.y)
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed: changed(pan.translation(in: pan.view).x)
+        case .ended, .cancelled, .failed: ended()
+        default: break
+        }
+    }
+}
+#endif
 
 #if DEBUG
 #Preview("OverviewHRChart") {

@@ -505,18 +505,22 @@ public struct TrendChart: View {
                 .animation(StrandMotion.fade, value: hoverX)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard showsHover, showsBars else { return }
-                        let x = min(max(value.location.x, plot.minX), plot.maxX)
+                // Steps keeps a chosen bar in its header readout, so a tap picks one there. The other bar charts
+                // show their value in a tooltip, which needs a held finger like the line charts.
+                .gesture(SpatialTapGesture(coordinateSpace: .local)
+                    .onEnded { selectedPoint = nearestPoint(toX: $0.location.x, proxy: proxy, plot: plot) },
+                    including: showsHover && showsBars && largeSelection ? .all : .none)
+                // Touch scrubbing for every chart: press and hold, then drag. A swipe scrolls the page.
+                .chartTouchScrub(Binding(get: { hoverX }, set: { x in
+                    guard showsBars else { hoverX = x; return }
+                    holdingBar = x != nil
+                    hoverX = largeSelection ? nil : x
+                    if let x {
                         selectedPoint = nearestPoint(toX: x, proxy: proxy, plot: plot)
-                        holdingBar = true
-                        hoverX = largeSelection ? nil : x
+                    } else if !largeSelection {
+                        selectedPoint = nil
                     }
-                    .onEnded { _ in holdingBar = false; hoverX = nil },
-                    including: showsHover && showsBars ? .all : .none)
-                // Touch scrubbing for every line chart: press and hold, then drag.
-                .chartTouchScrub($hoverX, enabled: showsHover && !showsBars, clamp: plot.minX...plot.maxX)
+                }), enabled: showsHover, clamp: plot.minX...plot.maxX)
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     guard showsHover else { return }
                     // Update the hover position in a NON-animating transaction. Otherwise entering or

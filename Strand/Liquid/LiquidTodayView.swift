@@ -2909,9 +2909,6 @@ private struct LiquidLiveHR: View {
     @State private var samples: [Double] = []
     @State private var beat = false
     @State private var scrubX: CGFloat?
-    #if os(iOS)
-    @State private var scrubEngaged = false
-    #endif
     private let maxSamples = 90   // ~1.5 min of 1 Hz live HR, enough to read the shape
 
     private var isLive: Bool { live.connected && samples.count >= 2 }
@@ -2992,7 +2989,10 @@ private struct LiquidLiveHR: View {
                     }
                 }
                 #if os(iOS)
-                .gesture(touchScrubGesture)
+                .chartTouchScrub(Binding(get: { scrubX }, set: {
+                    if scrubX == nil, $0 != nil { StrandHaptic.selection.play() }
+                    scrubX = $0
+                }))
                 #endif
                 HStack {
                     stat(String(localized: "Min"), series.min())
@@ -3060,31 +3060,6 @@ private struct LiquidLiveHR: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-
-    #if os(iOS)
-    private var touchScrubGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.25, maximumDistance: 8)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-            .onChanged { value in
-                guard case .second(true, let drag) = value else { return }
-                if !scrubEngaged {
-                    scrubEngaged = true
-                    StrandHaptic.selection.play()
-                }
-                if let drag {
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { scrubX = drag.location.x }
-                }
-            }
-            .onEnded { _ in
-                scrubEngaged = false
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { scrubX = nil }
-            }
-    }
-    #endif
 }
 
 /// Static technical grid behind the live trace. Canvas draws only when layout/style changes, so the
