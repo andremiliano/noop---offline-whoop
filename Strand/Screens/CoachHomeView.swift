@@ -131,11 +131,13 @@ struct CoachHomeView: View {
             if coach.messages.isEmpty, let stored = CoachBriefScheduler.consumeStoredBrief() {
                 coach.surfaceScheduledBrief(stored)
             }
+            coach.dropOutdatedBrief()
             CoachBriefScheduler.activateIfEnabled { await coach.generateBrief() }
         }
         // On opening, and again whenever data lands: opened early, the page has no nights to write from. The
         // brief is rewritten only if its numbers changed, in its own task so a later refresh cannot cancel it.
         .task(id: repo.refreshSeq) {
+            coach.dropOutdatedBrief()
             Task { await coach.loadPageBrief() }
             coach.tonight = await TonightPlan.current(repo: repo)
         }

@@ -398,10 +398,15 @@ func performStreamingRequest(
     switch http.statusCode {
     case 200...299:
         // Read line-by-line from the SSE byte stream. `URLSession.AsyncBytes` splits on \n.
-        for try await line in bytes.0.lines {
-            if let payload = SseDeltas.dataPayload(fromLine: line) {
-                onLine(payload)
+        do {
+            for try await line in bytes.0.lines {
+                if let payload = SseDeltas.dataPayload(fromLine: line) {
+                    onLine(payload)
+                }
             }
+        } catch {
+            // Typed like a connection that never opened, so a drop before the first word can fall back too.
+            throw AICoachError.network(error.localizedDescription)
         }
     case let status where AICoachError.isKeyRejection(status):
         throw AICoachError.badKey

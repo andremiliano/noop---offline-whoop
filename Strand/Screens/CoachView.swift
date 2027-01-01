@@ -186,10 +186,8 @@ struct CoachView: View {
         // (which the launcher does not produce, but a future caller might) degrades to showing setup
         // rather than a failed request.
         .task(id: coach.pendingPrompt) {
-            guard let prompt = coach.pendingPrompt, !prompt.isEmpty else { return }
-            coach.pendingPrompt = nil
-            guard coach.isConfigured else { return }
-            await coach.send(prompt)
+            guard coach.isConfigured else { coach.pendingPrompt = nil; return }
+            coach.sendPendingPrompt()
         }
         // K15: persist the composer draft so it survives an app relaunch.
         .onChangeCompat(of: draft) { newValue in

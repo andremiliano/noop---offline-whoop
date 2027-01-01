@@ -53,11 +53,7 @@ struct CoachChatView: View {
             coach.retireStaleConversationIfNeeded()
         }
         // A question handed over by the Today launcher: sent once, cleared first.
-        .task(id: coach.pendingPrompt) {
-            guard let prompt = coach.pendingPrompt, !prompt.isEmpty else { return }
-            coach.pendingPrompt = nil
-            await coach.send(prompt)
-        }
+        .task(id: coach.pendingPrompt) { coach.sendPendingPrompt() }
         .sheet(isPresented: $showConnection) {
             NavigationStack {
                 CoachView()

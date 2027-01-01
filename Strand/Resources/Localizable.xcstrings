@@ -1,6 +1,9 @@
 {
   "sourceLanguage": "en",
   "strings": {
+        "The coach could not answer that. Try again.": { "localizations": {
+          "de": {"stringUnit": {"state": "translated", "value": "Der Coach konnte das nicht beantworten. Versuche es noch einmal."}}, "es": {"stringUnit": {"state": "translated", "value": "El coach no pudo responder a eso. Inténtalo de nuevo."}}, "fr": {"stringUnit": {"state": "translated", "value": "Le coach n'a pas pu répondre. Réessayez."}}, "it": {"stringUnit": {"state": "translated", "value": "Il coach non è riuscito a rispondere. Riprova."}}, "pl": {"stringUnit": {"state": "translated", "value": "Trener nie mógł na to odpowiedzieć. Spróbuj ponownie."}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "O coach não conseguiu responder a isso. Tenta novamente."}}, "ru": {"stringUnit": {"state": "translated", "value": "Коуч не смог ответить. Попробуйте ещё раз."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "教练无法回答这个问题。请重试。"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "教練無法回答這個問題。請再試一次。"}}
+        } },
         "Heart rate only": { "localizations": {
           "de": {"stringUnit": {"state": "translated", "value": "Nur Herzfrequenz"}}, "es": {"stringUnit": {"state": "translated", "value": "Solo frecuencia cardíaca"}}, "fr": {"stringUnit": {"state": "translated", "value": "Fréquence cardiaque seule"}}, "it": {"stringUnit": {"state": "translated", "value": "Solo frequenza cardiaca"}}, "pl": {"stringUnit": {"state": "translated", "value": "Tylko tętno"}}, "pt-PT": {"stringUnit": {"state": "translated", "value": "Só frequência cardíaca"}}, "ru": {"stringUnit": {"state": "translated", "value": "Только пульс"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "仅心率"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "僅心率"}}
         } },
